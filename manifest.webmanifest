@@ -3,7 +3,7 @@
   "short_name": "Pagamenti",
   "description": "Registro dei pagamenti dei corsi, anche offline.",
   "lang": "it",
-  "start_url": "./#incassa",
+  "start_url": "./#menu",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

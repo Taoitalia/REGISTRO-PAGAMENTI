@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = '4c9a47d1';
+  const VERSIONE_APP = 'cc30f2ec';
   const KEY = 'registro-pagamenti:v1';
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti'];
   // «allenatore»: contanti incassati dall'allenatore e non ancora consegnati in cassa (in rosso finché non arrivano)
@@ -48,7 +48,7 @@
   // ------------------------------------------------------------------ archivio locale
   function vuoto() { return { corsi: {}, soci: {}, iscrizioni: {}, pagamenti: {} }; }
   const S = {
-    view: 'incassa',
+    view: 'menu',
     es: esCorrente(),
     conf: { url: '', chiave: '', dispositivo: '', quotaIscrizione: 25 },
     dati: vuoto(),
@@ -251,11 +251,84 @@
     soci: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.8.7 3 2.3 3.5 5.2"/></svg>',
     ultimi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
     cruscotto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 17a9 9 0 1 1 17 0"/><path d="M12 13l4-5"/><circle cx="12" cy="13.5" r="1.4"/><path d="M3 20h18"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
+    indietro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+    avanti: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>',
+    giu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
     altro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
   };
-  const VISTE = [['incassa', 'Incassa'], ['corsi', 'Corsi'], ['soci', 'Soci'], ['ultimi', 'Ultimi'], ['cruscotto', 'Cruscotto'], ['altro', 'Altro']];
-  // la sezione Cruscotto compare quando il Bilancio ha inviato i suoi dati
-  const visteAttive = () => VISTE.filter(([id]) => id !== 'cruscotto' || S.cr || S.view === 'cruscotto');
+  // Menù principale: un pulsante grande per ogni sezione. «Vedi i corsi» apre il menù dei corsi (un pulsante per
+  // corso) e da lì il registro del corso (vista «corso»). In ogni videata: Menù principale, Tutti i corsi (nel
+  // registro di un corso) e «Vai a…» con tutte le sezioni e i corsi.
+  const SEZIONI = [
+    { id: 'incassa', titolo: 'Carica un pagamento', desc: 'Cerca il socio, scegli i mesi e come paga' },
+    { id: 'corsi', titolo: 'Vedi i corsi', desc: 'Il registro di ogni corso, come nel foglio Excel' },
+    { id: 'soci', titolo: 'Visualizza i soci', desc: 'Elenco con telefono, certificato medico e corsi' },
+    { id: 'ultimi', titolo: 'Visualizza i pagamenti ricevuti', desc: 'Gli incassi registrati, giorno per giorno' },
+    { id: 'cruscotto', titolo: 'Guarda l’andamento', desc: 'Il cruscotto del Bilancio: risultati, fondi, cassa e banca' },
+    { id: 'altro', titolo: 'Impostazioni e altro', desc: 'Foglio Google, dispositivo, WhatsApp, corsi, copia dei dati' }
+  ];
+  const VISTE = ['menu', 'corso'].concat(SEZIONI.map((z) => z.id));
+  const vistaValida = (v) => VISTE.includes(v);
+  // il numero utile sotto ogni pulsante (in arancione le cose da guardare)
+  function suggerimenti() {
+    const r = {};
+    try {
+      const oggiV = versamenti().filter((v) => v.data === oggi());
+      r.incassa = { t: oggiV.length ? 'oggi ' + oggiV.length + (oggiV.length === 1 ? ' incasso' : ' incassi') + ', € ' + eur(r2(oggiV.reduce((x, v) => x + v.righe.reduce((y, p) => y + importoPag(p), 0), 0))) : '' };
+      const cs = corsiAttivi();
+      r.corsi = { t: cs.length + (cs.length === 1 ? ' corso' : ' corsi') };
+      const att = vivi('soci').filter((so) => so.attivo !== false);
+      const nc = att.filter((so) => { const f = faseCert(so.scadenzaCert).fase; return f === 'scaduto' || f === 'mancante'; }).length;
+      r.soci = nc ? { t: nc + (nc === 1 ? ' certificato scaduto o mancante' : ' certificati scaduti o mancanti'), avviso: true } : { t: att.length + (att.length === 1 ? ' socio attivo' : ' soci attivi') };
+      const dc = versamenti().filter((v) => v.mezzo === 'allenatore' && v.righe.some((p) => p.esercizio === S.es));
+      if (dc.length) r.ultimi = { t: '€ ' + eur(r2(dc.reduce((x, v) => x + v.righe.reduce((y, p) => y + importoPag(p), 0), 0))) + ' presso gli allenatori', avviso: true };
+      r.cruscotto = { t: S.cr ? 'dati del Bilancio' + (S.cr.creato ? ' del ' + new Date(S.cr.creato).toLocaleDateString('it-IT') : '') : 'arriva dal Bilancio' };
+      r.altro = !collegato() ? { t: 'da collegare al Foglio Google', avviso: true } : S.coda.length ? { t: S.coda.length + ' da inviare al foglio', avviso: true } : { t: '' };
+    } catch (e) { console.warn(e); }
+    return r;
+  }
+  function htmlVaiA() {
+    const sg = suggerimenti();
+    const voce = (href, t, extra, on, cls, attr) => '<a href="' + href + '" class="' + (cls || '') + (on ? ' on' : '') + '"' + (attr || '') + (on ? ' aria-current="page"' : '') + '><span>' + esc(t) + '</span>' + (extra ? '<small>' + esc(extra) + '</small>' : '') + '</a>';
+    let h = '<div class="vai-pop" id="vai-pop">' + voce('#menu', 'Menù principale', '', false, 'princ');
+    SEZIONI.forEach((z) => {
+      h += voce('#' + z.id, z.titolo, sg[z.id] && sg[z.id].t, S.view === z.id);
+      if (z.id === 'corsi') corsiAttivi().forEach((c) => { h += voce('#corso', c.nome, '', S.view === 'corso' && S.corso === c.id, 'sub', ' data-vai-corso="' + esc(c.id) + '"'); });
+    });
+    return h + '</div>';
+  }
+  function htmlNav() {
+    if (S.view === 'menu') return '';
+    const z = SEZIONI.find((x) => x.id === (S.view === 'corso' ? 'corsi' : S.view));
+    const c = S.view === 'corso' ? corso(S.corso) : null;
+    let h = '<nav class="navbar" id="nav"><a class="nb" href="#menu">' + ICONE.menu + '<span class="nb-l">Menù principale</span><span class="nb-s">Menù</span></a>';
+    if (S.view === 'corso') h += '<a class="nb" href="#corsi">' + ICONE.indietro + '<span class="nb-l">Tutti i corsi</span><span class="nb-s">Corsi</span></a>';
+    h += '<span class="vai"><button type="button" class="nb" data-act="vai-a" aria-expanded="' + !!S.vaiA + '">Vai a…' + ICONE.giu + '</button>' + (S.vaiA ? htmlVaiA() : '') + '</span>';
+    return h + '<span class="nb-path">' + esc(z ? z.titolo : '') + (c ? ' › ' + esc(c.nome) : '') + '</span></nav>';
+  }
+  function viewMenu() {
+    const sg = suggerimenti();
+    let h = '<div class="mm"><div class="mm-head"><img class="mm-logo" src="icone/icona-192.png" alt=""><div><h2>Menù principale</h2><p class="small muted">Registro pagamenti · anno sportivo ' + esc(S.es) + '</p></div></div><div class="mm-grid">';
+    SEZIONI.forEach((z) => {
+      const x = sg[z.id];
+      h += '<a class="mm-b" href="#' + z.id + '" data-sez="' + z.id + '"><span class="mm-ic">' + ICONE[z.id] + '</span><span class="mm-x"><span class="mm-t">' + esc(z.titolo) + '</span><span class="mm-s">' + esc(z.desc) + '</span>' +
+        (x && x.t ? '<span class="mm-n' + (x.avviso ? ' avv' : '') + '">' + esc(x.t) + '</span>' : '') + '</span></a>';
+    });
+    return h + '</div></div>';
+  }
+  // menù dei corsi: un pulsante per corso
+  function viewCorsi() {
+    const cs = corsiAttivi();
+    let h = '<div class="mm"><div class="mm-head sm"><span class="mm-ic">' + ICONE.corsi + '</span><div><h2>Vedi i corsi</h2><p class="small muted">Scegli il corso: si apre il suo registro, come nel foglio Excel.</p></div></div>';
+    if (!cs.length) return h + '<div class="panel empty">Nessun corso. Aggiungili in «Impostazioni e altro» o importa il registro Excel.</div></div>';
+    h += '<div class="mm-grid sm">' + cs.map((c) => {
+      const n = iscrizioniCorso(c.id).length;
+      return '<a class="mm-b sm" href="#corso" data-vai-corso="' + esc(c.id) + '"><span class="mm-x"><span class="mm-t">' + esc(c.nome) + '</span>' + (c.titolo && c.titolo !== c.nome ? '<span class="mm-s">' + esc(c.titolo) + '</span>' : '') +
+        '<span class="mm-n">' + n + (n === 1 ? ' iscritto' : ' iscritti') + ' · € ' + eur(c.quota) + ' al mese</span></span><span class="mm-freccia">' + ICONE.avanti + '</span></a>';
+    }).join('');
+    return h + '</div></div>';
+  }
 
   function esercizi() {
     const set = new Set([esCorrente(), S.es]);
@@ -279,11 +352,10 @@
     const y = window.scrollY;
     const att = document.activeElement && document.activeElement.id;
     app.innerHTML =
-      '<header class="top"><h1><span class="t-lungo">Registro pagamenti</span><span class="t-corto">Pagamenti</span></h1>' +
+      '<div class="testa"><header class="top"><h1><span class="t-lungo">Registro pagamenti</span><span class="t-corto">Pagamenti</span></h1>' +
       '<select id="es" aria-label="Anno sportivo">' + esercizi().map((e) => '<option' + (e === S.es ? ' selected' : '') + '>' + e + '</option>').join('') + '</select>' +
-      '<span id="sync">' + htmlSync() + '</span></header>' +
-      '<nav class="tabs">' + visteAttive().map(([id, l]) => '<a href="#' + id + '" class="' + (S.view === id ? 'on' : '') + '"' + (S.view === id ? ' aria-current="page"' : '') + '>' + ICONE[id] + '<span>' + l + '</span></a>').join('') + '</nav>' +
-      '<main>' + ({ incassa: viewIncassa, corsi: viewCorsi, soci: viewSoci, ultimi: viewUltimi, cruscotto: viewCruscotto, altro: viewAltro }[S.view] || viewIncassa)() + '</main>';
+      '<span id="sync">' + htmlSync() + '</span></header>' + htmlNav() + '</div>' +
+      '<main>' + ({ menu: viewMenu, incassa: viewIncassa, corsi: viewCorsi, corso: viewCorso, soci: viewSoci, ultimi: viewUltimi, cruscotto: viewCruscotto, altro: viewAltro }[S.view] || viewMenu)() + '</main>';
     renderDialog();
     if (att) { const n = document.getElementById(att); if (n && n.tagName === 'INPUT') { const v = n.value; n.focus(); try { n.setSelectionRange(v.length, v.length); } catch (e) { /* */ } } }
     window.scrollTo(0, y);
@@ -459,15 +531,15 @@
     if (continua) setTimeout(() => { const n = $('#cerca-socio'); if (n) n.focus(); }, 0);
   }
 
-  // ------------------------------------------------------------------ vista: corsi (come il foglio Excel)
-  function viewCorsi() {
+  // ------------------------------------------------------------------ vista: registro di un corso (come il foglio Excel)
+  function viewCorso() {
     const cs = corsiAttivi();
-    if (!cs.length) return '<div class="panel empty">Nessun corso. Aggiungili in «Altro» o importa il registro Excel.</div>';
+    if (!cs.length) return '<div class="panel empty">Nessun corso. Aggiungili in «Impostazioni e altro» o importa il registro Excel.</div>';
     if (!S.corso || !corso(S.corso)) S.corso = cs[0].id;
     const c = corso(S.corso);
     const mesi = mesiCorso(c);
     const isc = iscrizioniCorso(c.id).sort((a, b) => socio(a.socio).nominativo.localeCompare(socio(b.socio).nominativo, 'it'));
-    let h = '<div class="stack"><div class="corsi-sel" role="tablist">' + cs.map((x) => '<button role="tab" data-corso="' + esc(x.id) + '" class="' + (x.id === c.id ? 'on' : '') + '" aria-selected="' + (x.id === c.id) + '">' + esc(x.nome) + '</button>').join('') + '</div>' +
+    let h = '<div class="stack">' +
       '<div class="row" style="align-items:center"><div style="flex:3 1 220px"><h2 style="font-size:18px">' + esc(titoloCorso(c)) + '</h2><div class="small muted">' + isc.length + ' iscritti · € ' + eur(c.quota) + ' al mese</div></div><div style="flex:0 0 auto"><button class="btn sm" data-act="iscrivi-corso">+ Iscrivi un socio</button></div></div>';
     if (!isc.length) return h + '<div class="panel empty">Nessun iscritto a questo corso nel ' + esc(S.es) + '.</div></div>';
     h += '<div class="panel foglio"><table class="reg"><thead><tr><th class="nome">Nominativo</th><th>Cert.</th><th>I</th>' + mesi.map((ym) => '<th title="' + esc(meseNome(ym)) + '">' + INIZIALI[Number(ym.slice(5, 7)) - 1] + '</th>').join('') + '</tr></thead><tbody>';
@@ -475,8 +547,8 @@
       const so = socio(i.socio);
       const st = situazione(so.id);
       const nd = nonDovuti(i);
-      const scad = so.scadenzaCert;
-      const cert = scad ? '<td class="cert' + (scad < oggi() ? ' scaduto' : '') + '" title="Certificato medico: scade il ' + esc(fmtData(scad)) + '">' + esc(ggmm(scad) + '/' + scad.slice(2, 4)) + '</td>' : '<td class="cert' + (so.certificato ? '' : ' scaduto') + '">' + (so.certificato ? '✓' : '—') + '</td>';
+      const stc = faseCert(so.scadenzaCert);
+      const cert = '<td class="cert c-' + stc.fase + '" title="' + esc(titoloCert(stc)) + '">' + (stc.scad ? esc(ggmm(stc.scad) + '/' + stc.scad.slice(2, 4)) : '—') + '</td>';
       h += '<tr><td class="nome"><button data-socio-ed="' + esc(so.id) + '">' + esc(so.nominativo) + '</button></td>' + cert;
       const cellaHtml = (k, label, isIscr) => {
         // l'iscrizione è una per socio: compare in tutti i suoi corsi
@@ -498,13 +570,43 @@
   }
 
   // ------------------------------------------------------------------ vista: soci
+  // ---- certificato medico, come nel Bilancio: verde oltre 90 giorni, giallo da 90 a 45 (compresi), arancione sotto
+  // i 45, rosso se scaduto o mancante. Senza data di scadenza il certificato non è consegnato: la spunta «certificato»
+  // segue la data.
+  const CERT_GIALLO = 90, CERT_ARANCIO = 45;
+  // scadenza in «AAAA-MM-GG» ('' se non c'è o non è una data); un istante del foglio vale il giorno a Roma
+  function dataCert(v) {
+    const s = String(v === null || v === undefined ? '' : v).trim();
+    let m, t = '';
+    if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s))) t = s;
+    else if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      const d = new Date(s);
+      try { t = isNaN(d) ? s.slice(0, 10) : new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) { t = s.slice(0, 10); }
+    } else if ((m = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})$/.exec(s))) t = (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + pad2(m[2]) + '-' + pad2(m[1]);
+    if (!t) return '';
+    const [y, mo, g] = t.split('-').map(Number);
+    const d = new Date(Date.UTC(y, mo - 1, g));
+    return y < 2000 || y > 2100 || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== g ? '' : t;
+  }
+  // → { fase, scad, giorni } (giorni alla scadenza: 0 il giorno stesso, negativi se scaduto)
+  function faseCert(scad) {
+    const d = dataCert(scad);
+    if (!d) return { fase: 'mancante', scad: '', giorni: null };
+    const g = Math.round((Date.parse(d + 'T12:00:00Z') - Date.parse(oggi() + 'T12:00:00Z')) / 864e5);
+    return { fase: g < 0 ? 'scaduto' : g < CERT_ARANCIO ? 'arancione' : g <= CERT_GIALLO ? 'giallo' : 'verde', scad: d, giorni: g };
+  }
+  const giorniTesto = (g) => Math.abs(g) + (Math.abs(g) === 1 ? ' giorno' : ' giorni');
+  function titoloCert(st) {
+    if (st.fase === 'mancante') return 'Certificato medico non consegnato: manca la data di scadenza';
+    if (st.fase === 'scaduto') return 'Certificato scaduto il ' + fmtData(st.scad) + ' (da ' + giorniTesto(st.giorni) + ')';
+    return 'Valido fino al ' + fmtData(st.scad) + (st.giorni === 0 ? ' (scade oggi)' : ' (scade tra ' + giorniTesto(st.giorni) + ')');
+  }
+  // nell'elenco dei soci: niente se è valido, altrimenti la fase con il suo colore
   function statoCert(so) {
-    if (so.scadenzaCert) {
-      if (so.scadenzaCert < oggi()) return '<span class="pill bad">certificato scaduto</span>';
-      if (so.scadenzaCert <= addMonths(meseCorrente(), 1) + '-31') return '<span class="pill warn">certificato in scadenza</span>';
-      return '';
-    }
-    return so.certificato ? '' : '<span class="pill">senza certificato</span>';
+    const st = faseCert(so.scadenzaCert);
+    if (st.fase === 'verde') return '';
+    const t = st.fase === 'mancante' ? 'senza certificato' : st.fase === 'scaduto' ? 'certificato scaduto' : 'cert. scade ' + ggmm(st.scad) + '/' + st.scad.slice(2, 4);
+    return '<span class="pill cert-pill c-' + st.fase + '" title="' + esc(titoloCert(st)) + '">' + esc(t) + '</span>';
   }
   function viewSoci() {
     const toks = norm(S.qSoci).split(' ').filter(Boolean);
@@ -638,7 +740,7 @@
       const cs = inv && corsiInvio(inv).length ? corsiInvio(inv) : (prop.find((x) => x.ruolo === r).corsi || []).map(corso).filter(Boolean);
       const v = d.v[r] !== undefined ? d.v[r] : (inv && inv.tel) || '';
       h += '<label class="field"><span>' + esc(etichetta) + '</span><input class="in" type="tel" inputmode="tel" data-numero="' + r + '" value="' + esc(v) + '" placeholder="es. 333 1234567"' + (r === 'mandrogne' ? ' autofocus' : '') + '>' +
-        '<small class="muted">' + (cs.length ? 'Tabelle: ' + esc(cs.map((c) => c.nome).join(', ')) + (cs.length > 1 ? ' (una per corso)' : '') : 'Nessun corso trovato: sceglilo poi in Altro.') + '</small></label>';
+        '<small class="muted">' + (cs.length ? 'Tabelle: ' + esc(cs.map((c) => c.nome).join(', ')) + (cs.length > 1 ? ' (una per corso)' : '') : 'Nessun corso trovato: sceglilo poi in Impostazioni e altro.') + '</small></label>';
     });
     if (d.err) h += '<div class="msg err">' + esc(d.err) + '</div>';
     return h + '<div class="azioni"><button class="btn ghost" data-act="chiudi">Annulla</button><button class="btn primary" data-act="numeri-salva">Salva i numeri</button></div>';
@@ -799,7 +901,7 @@
   async function inviaQuote(id) {
     const inv = invio(id);
     if (!inv) return;
-    if (!corsiInvio(inv).length) { toast('Scegli prima i corsi di «' + inv.nome + '» in Altro.', 'err'); vai('altro'); return; }
+    if (!corsiInvio(inv).length) { toast('Scegli prima i corsi di «' + inv.nome + '» in Impostazioni e altro.', 'err'); vai('altro'); return; }
     if (!numeroTel(inv.tel)) { apri({ tipo: 'numeri', v: {} }); return; }
     if (inviiInCorso) return;
     inviiOccupati(id, true);
@@ -932,15 +1034,17 @@
   function dlgSocio() {
     const d = S.dialog;
     const so = d.sid ? socio(d.sid) : null;
-    const v = d.v || (d.v = so ? { nominativo: so.nominativo, cognome: so.cognome || '', nome: so.nome || '', telefono: so.telefono || '', certificato: !!so.certificato, scadenzaCert: so.scadenzaCert || '', note: so.note || '', attivo: so.attivo !== false, corsi: {} } : { cognome: '', nome: '', telefono: '', certificato: false, scadenzaCert: '', note: '', attivo: true, corsi: {} });
+    const v = d.v || (d.v = so ? { nominativo: so.nominativo, cognome: so.cognome || '', nome: so.nome || '', telefono: so.telefono || '', certificato: !!dataCert(so.scadenzaCert), scadenzaCert: dataCert(so.scadenzaCert), note: so.note || '', attivo: so.attivo !== false, corsi: {} } : { cognome: '', nome: '', telefono: '', certificato: false, scadenzaCert: '', note: '', attivo: true, corsi: {} });
+    const stv = faseCert(v.scadenzaCert);
     let h = '<h3>' + (so ? esc(so.nominativo) : 'Nuovo socio') + '</h3>';
     if (so && !so.cognome) {
       h += '<label class="field"><span>Nominativo</span><input class="in" data-v="nominativo" value="' + esc(v.nominativo) + '"></label>';
     } else {
       h += '<div class="row"><label class="field"><span>Cognome</span><input class="in" data-v="cognome" value="' + esc(v.cognome) + '" autocapitalize="words"' + (so ? '' : ' autofocus') + '></label><label class="field"><span>Nome</span><input class="in" data-v="nome" value="' + esc(v.nome) + '" autocapitalize="words"></label></div>';
     }
-    h += '<div class="row"><label class="field"><span>Telefono</span><input class="in" data-v="telefono" type="tel" value="' + esc(v.telefono) + '"></label><label class="field"><span>Scadenza certificato medico</span><input class="in" type="date" data-v="scadenzaCert" value="' + esc(v.scadenzaCert) + '"></label></div>' +
-      '<label class="small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-v="certificato"' + (v.certificato ? ' checked' : '') + '> Certificato medico consegnato</label>';
+    h += '<div class="row"><label class="field"><span>Telefono</span><input class="in" data-v="telefono" type="tel" value="' + esc(v.telefono) + '"></label><label class="field"><span>Scadenza certificato medico</span><input class="in cert-in c-' + stv.fase + '" type="date" min="2000-01-01" max="2100-12-31" data-v="scadenzaCert" value="' + esc(stv.scad) + '" title="' + esc(titoloCert(stv)) + '"></label></div>' +
+      '<label class="small cert-spunta"><input type="checkbox" disabled' + (stv.scad ? ' checked' : '') + '> Certificato medico consegnato</label>' +
+      '<p class="small muted cert-stato">' + esc(stv.fase === 'mancante' ? 'Si spunta da sola quando scrivi la data di scadenza.' : titoloCert(stv) + '.') + '</p>';
     if (so && numeroTel(so.telefono)) h += contattiHtml(so.telefono, true);
     // corsi dell'anno
     const isc = so ? iscrizioniSocio(so.id) : [];
@@ -1059,7 +1163,7 @@
     const rec = scrivi('soci', {
       ...(so || { id: uid('s'), creato: now, eliminato: false }),
       nominativo, cognome: so && !so.cognome ? null : v.cognome.trim(), nome: so && !so.cognome ? null : v.nome.trim(),
-      telefono: v.telefono.trim() || null, certificato: !!v.certificato || !!v.scadenzaCert, scadenzaCert: v.scadenzaCert || null, note: v.note.trim() || null, attivo: so ? !!v.attivo : true
+      telefono: v.telefono.trim() || null, certificato: !!dataCert(v.scadenzaCert), scadenzaCert: dataCert(v.scadenzaCert) || null, note: v.note.trim() || null, attivo: so ? !!v.attivo : true
     });
     Object.keys(v.corsi).filter((k) => v.corsi[k]).forEach((cid) => {
       scrivi('iscrizioni', { id: uid('i'), esercizio: S.es, socio: rec.id, corso: cid, quota: null, nonDovuti: null, note: null, eliminato: false });
@@ -1192,8 +1296,8 @@
       const x = JSON.parse(ub64(m[1]));
       if (x && x.u && x.k) { S.conf.url = x.u; S.conf.chiave = x.k; S.sync.errore = null; salva(); }
     } catch (e) { console.warn(e); }
-    history.replaceState(null, '', location.pathname + '#incassa');
-    S.view = 'incassa';
+    history.replaceState(null, '', location.pathname + '#menu');
+    S.view = 'menu';
     return true;
   }
 
@@ -1274,7 +1378,7 @@
     Object.keys(certi).forEach((k) => {
       const old = vivi('soci').find((s) => C.normNome(s.nominativo) === k);
       const x = certi[k];
-      const rec = old ? scrivi('soci', { ...old, certificato: old.certificato || x.cert, scadenzaCert: old.scadenzaCert || x.scad }) : scrivi('soci', { id: 's:' + k, nominativo: String(x.nome).trim().replace(/\s+/g, ' ').toUpperCase(), cognome: null, nome: null, telefono: null, certificato: x.cert || !!x.scad, scadenzaCert: x.scad, note: null, attivo: true, creato: adesso(), eliminato: false });
+      const rec = old ? scrivi('soci', { ...old, certificato: !!dataCert(old.scadenzaCert || x.scad), scadenzaCert: dataCert(old.scadenzaCert || x.scad) || null }) : scrivi('soci', { id: 's:' + k, nominativo: String(x.nome).trim().replace(/\s+/g, ' ').toUpperCase(), cognome: null, nome: null, telefono: null, certificato: !!dataCert(x.scad), scadenzaCert: dataCert(x.scad) || null, note: null, attivo: true, creato: adesso(), eliminato: false });
       idSocio[k] = rec.id;
     });
     // iscrizioni con i mesi grigi
@@ -1316,15 +1420,28 @@
   }
 
   // ------------------------------------------------------------------ eventi
-  function vai(v) { S.view = v; S.dialog = null; render(); window.scrollTo(0, 0); }
+  function vai(v) {
+    S.view = v; S.dialog = null; S.vaiA = false;
+    if (location.hash.replace('#', '') !== v) { try { history.pushState(null, '', '#' + v); } catch (e) { /* */ } }
+    render(); window.scrollTo(0, 0);
+  }
   function init() {
     carica();
     const daLink = collegaDaLink();
+    // si apre sul Menù principale (anche dall'icona installata con il vecchio indirizzo #incassa); un indirizzo diverso
+    // (per esempio #soci dopo un ricaricamento) riapre quella videata
     const h = location.hash.replace('#', '');
-    if (VISTE.some((x) => x[0] === h)) S.view = h;
-    window.addEventListener('hashchange', () => { const v = location.hash.replace('#', ''); if (VISTE.some((x) => x[0] === v)) vai(v); });
+    if (!daLink) S.view = vistaValida(h) && h !== 'incassa' ? h : 'menu';
+    if (location.hash !== '#' + S.view) history.replaceState(null, '', location.pathname + location.search + '#' + S.view);
+    window.addEventListener('hashchange', () => { const v = location.hash.replace('#', ''); if (vistaValida(v) && (v !== S.view || S.vaiA)) vai(v); });
     document.addEventListener('click', (ev) => {
       const t = ev.target;
+      const vc = t.closest('[data-vai-corso]');
+      if (vc) { ev.preventDefault(); S.corso = vc.dataset.vaiCorso; salva(); vai('corso'); return; }
+      if (t.closest('[data-act="vai-a"]')) { S.vaiA = !S.vaiA; render(); return; }
+      const lk = t.closest('#vai-pop a[href]');
+      if (lk && lk.getAttribute('href') === '#' + S.view) { ev.preventDefault(); S.vaiA = false; render(); return; }
+      if (S.vaiA && !t.closest('#vai-pop')) { S.vaiA = false; if (!t.closest('a[href]')) { render(); return; } }
       if (t.matches('[data-chiudi]')) { chiudi(); return; }
       const el = t.closest('button, [data-cella]');
       if (!el) return;
@@ -1425,7 +1542,6 @@
       if (ds.mese !== undefined && S.F) { S.F.sel[ds.mese] = !S.F.sel[ds.mese]; render(); return; }
       if (ds.iscr !== undefined && S.F) { S.F.iscr = !S.F.iscr; render(); return; }
       if (ds.mezzo) { S.F.mezzo = ds.mezzo; render(); return; }
-      if (ds.corso && el.closest('.corsi-sel')) { S.corso = ds.corso; salva(); render(); return; }
       if (ds.cella) { const [sid, cid, mese] = ds.cella.split('|'); apri({ tipo: 'cella', sid, cid, mese }); return; }
       if (ds.socioEd) { apri({ tipo: 'socio', sid: ds.socioEd }); return; }
       if (ds.vers) { apri({ tipo: 'versamento', id: ds.vers }); return; }
@@ -1482,12 +1598,13 @@
       if (t.dataset.quota !== undefined) { const q = numIn(t.value); if (q != null) S.F.quote[t.dataset.quota] = q; render(); return; }
       if (t.dataset.impIscr !== undefined) { const q = numIn(t.value); if (q != null) S.F.impIscr = q; render(); return; }
       if (t.dataset.ricorda !== undefined) { S.F.ricorda[t.dataset.ricorda] = t.checked; return; }
-      if (t.dataset.v !== undefined && S.dialog && S.dialog.v) { S.dialog.v[t.dataset.v] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.v === 'attivo' && S.dialog.tipo === 'socio') renderDialog(); return; }
+      if (t.dataset.v !== undefined && S.dialog && S.dialog.v) { S.dialog.v[t.dataset.v] = t.type === 'checkbox' ? t.checked : t.value; if ((t.dataset.v === 'attivo' || t.dataset.v === 'scadenzaCert') && S.dialog.tipo === 'socio') renderDialog(); return; }
       if (t.dataset.inv) { const [iid, k] = t.dataset.inv.split('|'); const inv = invio(iid); if (inv) { inv[k] = t.value.trim() || (k === 'nome' ? 'Destinatario' : ''); salva(); render(); } return; }
       if (t.id === 'imp-xlsx' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; leggiExcel(f).catch((e) => toast(e.message || 'Il file non si legge.', 'err')); }
     });
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape' && S.dialog) { chiudi(); return; }
+      if (ev.key === 'Escape' && S.vaiA) { S.vaiA = false; render(); return; }
       if (ev.key === 'Enter' && ev.target.id === 'cerca-socio') { const b = $('.sugg button[data-socio]'); if (b) { ev.preventDefault(); scegliSocio(b.dataset.socio); render(); } }
     });
     window.addEventListener('online', () => sincronizza());
