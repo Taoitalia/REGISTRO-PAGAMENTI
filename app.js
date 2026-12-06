@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = 'd9aa26ae';
+  const VERSIONE_APP = '94531835';
   const KEY = 'registro-pagamenti:v1';
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti'];
   // «allenatore»: contanti incassati dall'allenatore e non ancora consegnati in cassa (in rosso finché non arrivano)
@@ -368,18 +368,52 @@
     if (att) { const n = document.getElementById(att); if (n && n.tagName === 'INPUT') { const v = n.value; n.focus(); try { n.setSelectionRange(v.length, v.length); } catch (e) { /* */ } } }
     if (S.view === 'corsi') adattaCorsi();
     const fn = $('.foglio');
-    if (fn && fPos && fPos.corso === S.corso) { scorriF.y = fPos.top; fn.scrollTop = fPos.top; fn.scrollLeft = fPos.left; }
+    if (fn && fPos && fPos.corso === S.corso) { fn.scrollTop = fPos.top; fn.scrollLeft = fPos.left; }
+    allineaTestaTab();
     window.scrollTo(0, y);
+    scorriP.y = window.scrollY;
+    posaTesta();
+  }
+  // la copia della riga dei mesi ha le stesse larghezze delle colonne della tabella e scorre di lato con lei
+  function allineaTestaTab() {
+    const ct = $('.foglio-testa'), fo = $('.foglio');
+    if (!ct || !fo) return;
+    const tab = fo.querySelector('table');
+    if (!ct.offsetParent) { tab.style.marginTop = ''; return; } // sul PC la copia non c'è
+    const vere = fo.querySelectorAll('thead th'), copie = ct.querySelectorAll('th');
+    const ctab = ct.querySelector('table');
+    ctab.style.width = tab.getBoundingClientRect().width + 'px';
+    vere.forEach((th, i) => { const w = th.getBoundingClientRect().width + 'px'; if (copie[i]) { copie[i].style.width = w; copie[i].style.minWidth = w; copie[i].style.maxWidth = w; } });
+    tab.style.marginTop = -fo.querySelector('thead').getBoundingClientRect().height + 'px';
+    ct.scrollLeft = fo.scrollLeft;
   }
 
-  // ---- sul telefono la testata (anno, sincronizzazione, Menù, Vai a…) sparisce quando si scorre verso il basso,
-  // nella pagina o nel registro di un corso, e torna scorrendo verso l'alto. Nel registro del corso la tabella prende
-  // tutto lo schermo e la testata torna quando la tabella è di nuovo in cima.
+  // ---- sul telefono la testata (Menù, Vai a…, anno, sincronizzazione) sale insieme alla pagina quando si scorre
+  // verso il basso, finché sparisce, e ridiscende un poco alla volta quando si scorre verso l'alto. Nel registro di un
+  // corso la tabella scorre con la pagina: la riga dei mesi resta sotto la testata (o in cima, se la testata è salita).
   // sul telefono, accanto ai pulsanti, l'anno sportivo si scrive corto: 2026-2027 → 26/27
   const annoBreve = (e) => { const m = /^(\d{4})-(\d{4})$/.exec(e); return m ? m[1].slice(2) + '/' + m[2].slice(2) : e; };
   const TELEFONO = window.matchMedia ? window.matchMedia('(max-width: 700px), (max-height: 560px)') : { matches: false };
-  const scorriP = { y: 0 }, scorriF = { y: 0 };
-  let fermoFino = 0;
+  const scorriP = { y: 0 };
+  let salita = 0; // di quanti pixel la testata è salita
+  function posaTesta() {
+    const t = $('.testa');
+    if (!t) return;
+    const alta = t.offsetHeight;
+    if (!TELEFONO.matches || S.vaiA) salita = 0;
+    salita = Math.max(0, Math.min(salita, alta, Math.max(0, window.scrollY)));
+    t.style.transform = salita ? 'translate3d(0,' + (-salita) + 'px,0)' : '';
+    document.documentElement.style.setProperty('--testa-vis', (alta - salita) + 'px');
+  }
+  function suScorri(ev) {
+    const el = ev.target;
+    if (el && el.classList && el.classList.contains('foglio')) { const ct = $('.foglio-testa'); if (ct) ct.scrollLeft = el.scrollLeft; return; }
+    if (el !== document && el !== document.documentElement && el !== document.body) return;
+    const y = window.scrollY, d = y - scorriP.y; scorriP.y = y;
+    if (S.dialog) return;
+    salita += d;
+    posaTesta();
+  }
   // ---- sul telefono i pulsanti dei corsi stanno tutti in una videata: colonne (1, 2 o 3) e altezza dei pulsanti si
   // calcolano dallo spazio libero sotto il titolo. Con pochi corsi i pulsanti restano di altezza normale.
   const ALTA_MAX = 92, ALTA_COMODA = 44;
@@ -405,37 +439,8 @@
     gr.classList.add('adatta', h >= 80 ? 'r-alta' : h >= 50 ? 'r-media' : 'r-bassa');
     if (gr.clientWidth / scelta.col < 140) gr.classList.add('stretti');
   }
-  window.addEventListener('resize', () => { if (S.view === 'corsi') adattaCorsi(); });
+  window.addEventListener('resize', () => { if (S.view === 'corsi') adattaCorsi(); if (S.view === 'corso') allineaTestaTab(); posaTesta(); });
 
-  function testaVia(via) {
-    if (!!S.testaVia === via) return;
-    S.testaVia = via; fermoFino = Date.now() + 300;
-    document.body.classList.toggle('testa-via', via);
-  }
-  function suScorri(ev) {
-    if (!TELEFONO.matches || S.vaiA || S.dialog) { scorriP.y = window.scrollY; return; }
-    const el = ev.target;
-    if (el && el.classList && el.classList.contains('foglio')) {
-      const y = el.scrollTop, d = y - scorriF.y; scorriF.y = y;
-      if (Date.now() < fermoFino) return;
-      if (y < 6) {
-        if (S.testaVia) { testaVia(false); window.scrollTo(0, 0); }
-      } else if (d > 3 && !S.testaVia) {
-        testaVia(true);
-        // la tabella sale in cima allo schermo e si allunga fino in fondo
-        const top = el.getBoundingClientRect().top + window.scrollY - 4;
-        window.scrollTo(0, Math.max(0, top));
-      }
-      return;
-    }
-    if (el !== document && el !== document.documentElement && el !== document.body) return;
-    const y = window.scrollY, d = y - scorriP.y; scorriP.y = y;
-    if (Date.now() < fermoFino) return;
-    const alta = ($('.testa') || {}).offsetHeight || 60;
-    if (y <= alta) testaVia(false);
-    else if (d > 6) testaVia(true);
-    else if (d < -14) testaVia(false);
-  }
 
   // ------------------------------------------------------------------ vista: incassa
   function nuovoForm() {
@@ -618,7 +623,10 @@
     let h = '<div class="stack">' +
       '<div class="row" style="align-items:center"><div style="flex:1 1 150px"><h2 style="font-size:18px">' + esc(titoloCorso(c)) + '</h2><div class="small muted">' + isc.length + ' iscritti · € ' + eur(c.quota) + ' al mese</div></div><div style="flex:0 0 auto"><button class="btn sm" data-act="iscrivi-corso">+ Iscrivi un socio</button></div></div>';
     if (!isc.length) return h + '<div class="panel empty">Nessun iscritto a questo corso nel ' + esc(S.es) + '.</div></div>';
-    h += '<div class="panel foglio"><table class="reg"><thead><tr><th class="nome">Nominativo</th><th>Cert.</th><th>I</th>' + mesi.map((ym) => '<th title="' + esc(meseNome(ym)) + '">' + INIZIALI[Number(ym.slice(5, 7)) - 1] + '</th>').join('') + '</tr></thead><tbody>';
+    const testaTab = '<thead><tr><th class="nome">Nominativo</th><th>Cert.</th><th>I</th>' + mesi.map((ym) => '<th title="' + esc(meseNome(ym)) + '">' + INIZIALI[Number(ym.slice(5, 7)) - 1] + '</th>').join('') + '</tr></thead>';
+    // sul telefono la tabella scorre insieme alla pagina e la riga dei mesi è questa copia, che resta in cima
+    h += '<div class="foglio-testa" aria-hidden="true"><table class="reg">' + testaTab + '</table></div>';
+    h += '<div class="panel foglio"><table class="reg">' + testaTab + '<tbody>';
     isc.forEach((i) => {
       const so = socio(i.socio);
       const st = situazione(so.id);
@@ -1497,7 +1505,7 @@
 
   // ------------------------------------------------------------------ eventi
   function vai(v) {
-    S.view = v; S.dialog = null; S.vaiA = false; testaVia(false); scorriF.y = 0;
+    S.view = v; S.dialog = null; S.vaiA = false; salita = 0;
     if (location.hash.replace('#', '') !== v) { try { history.pushState(null, '', '#' + v); } catch (e) { /* */ } }
     render(); window.scrollTo(0, 0);
   }

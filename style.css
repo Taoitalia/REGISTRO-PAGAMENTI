@@ -57,10 +57,8 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* ------------------------------------------------------------ testata e navigazione */
-.testa { position: sticky; top: 0; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--rule); box-shadow: 0 6px 18px -16px rgba(0, 0, 0, .45); transition: transform .22s ease, box-shadow .22s; }
-/* sul telefono, scorrendo verso il basso, la testata esce dallo schermo (torna scorrendo in su) */
-body.testa-via .testa { transform: translateY(calc(-100% - 2px)); box-shadow: none; }
-body.testa-via .foglio { max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
+.testa { position: sticky; top: 0; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--rule); box-shadow: 0 6px 18px -16px rgba(0, 0, 0, .45); will-change: transform; }
+/* sul telefono la testata sale e scende con lo scorrimento (posaTesta in app.js) */
 .top { background: var(--panel); padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px; display: flex; align-items: center; gap: 10px; }
 .top h1 .t-corto { display: none; }
 @media (max-width: 480px) { .top h1 .t-lungo { display: none; } .top h1 .t-corto { display: inline; } }
@@ -249,6 +247,16 @@ table.mg td { padding: 0; }
 
 /* ------------------------------------------------------------ vista corso (come il foglio Excel) */
 .foglio { overflow: auto; -webkit-overflow-scrolling: touch; max-height: calc(100vh - 230px); }
+.foglio-testa { display: none; }
+@media (max-width: 700px), (max-height: 560px) {
+  /* registro del corso sul telefono: la tabella scorre con la pagina; la copia della riga dei mesi resta in cima */
+  .foglio { max-height: none; overflow-y: hidden; border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; }
+  .foglio-testa { display: block; position: sticky; top: var(--testa-vis, 0px); z-index: 6; overflow: hidden; background: var(--panel); border: 1px solid var(--rule); border-bottom: 0; border-radius: var(--r) var(--r) 0 0; margin-bottom: -14px; }
+  .foglio-testa table.reg { table-layout: fixed; }
+  .foglio-testa table.reg thead th { position: static; }
+  .foglio-testa table.reg thead th.nome { position: sticky; left: 0; z-index: 3; }
+  .foglio table.reg thead { visibility: hidden; }
+}
 table.reg { border-collapse: separate; border-spacing: 0; font-size: 13px; }
 table.reg th, table.reg td { border-bottom: 1px solid var(--rule-2); border-right: 1px solid var(--rule-2); padding: 0; }
 table.reg thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); font-size: 11.5px; color: var(--ink-2); text-transform: uppercase; padding: 8px 4px; border-bottom: 1px solid var(--rule); }

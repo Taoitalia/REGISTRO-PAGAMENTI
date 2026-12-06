@@ -1,6 +1,6 @@
 /* Registro pagamenti — service worker: l'app si apre anche senza connessione */
-const CACHE = 'registro-pagamenti-d9aa26ae';
-const FILE = ['./', 'index.html', 'style.css?v=d9aa26ae', 'core.js?v=d9aa26ae', 'app.js?v=d9aa26ae', 'manifest.webmanifest', 'qrcode.js', 'icone/icona-192.png', 'icone/icona-512.png', 'icone/icona-maskable-512.png'];
+const CACHE = 'registro-pagamenti-94531835';
+const FILE = ['./', 'index.html', 'style.css?v=94531835', 'core.js?v=94531835', 'app.js?v=94531835', 'manifest.webmanifest', 'qrcode.js', 'icone/icona-192.png', 'icone/icona-512.png', 'icone/icona-maskable-512.png'];
 const EXCELJS = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
 
 self.addEventListener('install', (e) => {
