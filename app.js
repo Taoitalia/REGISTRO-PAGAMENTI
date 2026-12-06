@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = 'cc30f2ec';
+  const VERSIONE_APP = 'd9aa26ae';
   const KEY = 'registro-pagamenti:v1';
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti'];
   // «allenatore»: contanti incassati dall'allenatore e non ancora consegnati in cassa (in rosso finché non arrivano)
@@ -111,6 +111,13 @@
   const socio = (id) => S.dati.soci[id] || null;
   const titoloCorso = (c) => (c ? c.titolo || c.nome : '?');
   const nomeCorso = (c) => (c ? c.nome : '?');
+  // sui pulsanti, in «Vai a…» e nel percorso: solo il titolo del corso; se due corsi attivi hanno lo stesso titolo,
+  // tra parentesi c'è anche il nome per distinguerli
+  const etichettaCorso = (c) => {
+    if (!c) return '?';
+    const t = titoloCorso(c);
+    return corsiAttivi().some((x) => x.id !== c.id && norm(titoloCorso(x)) === norm(t)) ? t + ' (' + c.nome + ')' : t;
+  };
   function mesiCorso(c, es) {
     const all = mesiEs(es || S.es);
     const n = c && c.mesi ? String(c.mesi).length : 11;
@@ -294,7 +301,7 @@
     let h = '<div class="vai-pop" id="vai-pop">' + voce('#menu', 'Menù principale', '', false, 'princ');
     SEZIONI.forEach((z) => {
       h += voce('#' + z.id, z.titolo, sg[z.id] && sg[z.id].t, S.view === z.id);
-      if (z.id === 'corsi') corsiAttivi().forEach((c) => { h += voce('#corso', c.nome, '', S.view === 'corso' && S.corso === c.id, 'sub', ' data-vai-corso="' + esc(c.id) + '"'); });
+      if (z.id === 'corsi') corsiAttivi().forEach((c) => { h += voce('#corso', etichettaCorso(c), '', S.view === 'corso' && S.corso === c.id, 'sub', ' data-vai-corso="' + esc(c.id) + '"'); });
     });
     return h + '</div>';
   }
@@ -305,7 +312,7 @@
     let h = '<nav class="navbar" id="nav"><a class="nb" href="#menu">' + ICONE.menu + '<span class="nb-l">Menù principale</span><span class="nb-s">Menù</span></a>';
     if (S.view === 'corso') h += '<a class="nb" href="#corsi">' + ICONE.indietro + '<span class="nb-l">Tutti i corsi</span><span class="nb-s">Corsi</span></a>';
     h += '<span class="vai"><button type="button" class="nb" data-act="vai-a" aria-expanded="' + !!S.vaiA + '">Vai a…' + ICONE.giu + '</button>' + (S.vaiA ? htmlVaiA() : '') + '</span>';
-    return h + '<span class="nb-path">' + esc(z ? z.titolo : '') + (c ? ' › ' + esc(c.nome) : '') + '</span></nav>';
+    return h + '<span class="nb-path">' + esc(z ? z.titolo : '') + (c ? ' › ' + esc(etichettaCorso(c)) : '') + '</span></nav>';
   }
   function viewMenu() {
     const sg = suggerimenti();
@@ -322,10 +329,8 @@
     const cs = corsiAttivi();
     let h = '<div class="mm"><div class="mm-head sm"><span class="mm-ic">' + ICONE.corsi + '</span><div><h2>Vedi i corsi</h2><p class="small muted">Scegli il corso: si apre il suo registro, come nel foglio Excel.</p></div></div>';
     if (!cs.length) return h + '<div class="panel empty">Nessun corso. Aggiungili in «Impostazioni e altro» o importa il registro Excel.</div></div>';
-    h += '<div class="mm-grid sm">' + cs.map((c) => {
-      const n = iscrizioniCorso(c.id).length;
-      return '<a class="mm-b sm" href="#corso" data-vai-corso="' + esc(c.id) + '"><span class="mm-x"><span class="mm-t">' + esc(c.nome) + '</span>' + (c.titolo && c.titolo !== c.nome ? '<span class="mm-s">' + esc(c.titolo) + '</span>' : '') +
-        '<span class="mm-n">' + n + (n === 1 ? ' iscritto' : ' iscritti') + ' · € ' + eur(c.quota) + ' al mese</span></span><span class="mm-freccia">' + ICONE.avanti + '</span></a>';
+    h += '<div class="mm-grid sm corsi">' + cs.map((c) => {
+      return '<a class="mm-b sm" href="#corso" data-vai-corso="' + esc(c.id) + '"><span class="mm-x"><span class="mm-t">' + esc(etichettaCorso(c)) + '</span></span><span class="mm-freccia">' + ICONE.avanti + '</span></a>';
     }).join('');
     return h + '</div></div>';
   }
@@ -343,7 +348,7 @@
     else if (S.sync.stato === 'offline' || navigator.onLine === false) { cls = 'attesa'; txt = 'Offline' + (S.coda.length ? ' · ' + S.coda.length + ' da inviare' : ''); }
     else if (S.sync.stato === 'errore') { cls = 'errore'; txt = 'Non sincronizzato'; }
     else if (S.coda.length) { cls = 'attesa'; txt = S.coda.length + ' da inviare'; }
-    return '<button class="sync ' + cls + '" data-act="sync" title="' + esc(S.sync.errore || (S.sync.ultima ? 'Ultima sincronizzazione ' + new Date(S.sync.ultima).toLocaleString('it-IT') : '')) + '"><i></i>' + esc(txt) + '</button>';
+    return '<button class="sync ' + cls + '" data-act="sync" title="' + esc(S.sync.errore || (S.sync.ultima ? 'Ultima sincronizzazione ' + new Date(S.sync.ultima).toLocaleString('it-IT') : '')) + '" aria-label="' + esc(txt) + '"><i></i><span class="st">' + esc(txt) + '</span></button>';
   }
   function renderSync() { const el = $('#sync'); if (el) el.innerHTML = htmlSync(); }
 
@@ -351,14 +356,85 @@
     const app = $('#app');
     const y = window.scrollY;
     const att = document.activeElement && document.activeElement.id;
+    // il registro del corso resta dov'era (dopo aver toccato una cella non torna in cima)
+    const fo = $('.foglio');
+    const fPos = fo && S.view === 'corso' ? { corso: S.corso, top: fo.scrollTop, left: fo.scrollLeft } : null;
     app.innerHTML =
-      '<div class="testa"><header class="top"><h1><span class="t-lungo">Registro pagamenti</span><span class="t-corto">Pagamenti</span></h1>' +
-      '<select id="es" aria-label="Anno sportivo">' + esercizi().map((e) => '<option' + (e === S.es ? ' selected' : '') + '>' + e + '</option>').join('') + '</select>' +
+      '<div class="testa' + (S.view !== 'menu' ? ' con-nav' : '') + '"><header class="top"><h1><span class="t-lungo">Registro pagamenti</span><span class="t-corto">Pagamenti</span></h1>' +
+      '<select id="es" aria-label="Anno sportivo">' + esercizi().map((e) => '<option value="' + esc(e) + '"' + (e === S.es ? ' selected' : '') + '>' + esc(TELEFONO.matches && S.view !== 'menu' ? annoBreve(e) : e) + '</option>').join('') + '</select>' +
       '<span id="sync">' + htmlSync() + '</span></header>' + htmlNav() + '</div>' +
       '<main>' + ({ menu: viewMenu, incassa: viewIncassa, corsi: viewCorsi, corso: viewCorso, soci: viewSoci, ultimi: viewUltimi, cruscotto: viewCruscotto, altro: viewAltro }[S.view] || viewMenu)() + '</main>';
     renderDialog();
     if (att) { const n = document.getElementById(att); if (n && n.tagName === 'INPUT') { const v = n.value; n.focus(); try { n.setSelectionRange(v.length, v.length); } catch (e) { /* */ } } }
+    if (S.view === 'corsi') adattaCorsi();
+    const fn = $('.foglio');
+    if (fn && fPos && fPos.corso === S.corso) { scorriF.y = fPos.top; fn.scrollTop = fPos.top; fn.scrollLeft = fPos.left; }
     window.scrollTo(0, y);
+  }
+
+  // ---- sul telefono la testata (anno, sincronizzazione, Menù, Vai a…) sparisce quando si scorre verso il basso,
+  // nella pagina o nel registro di un corso, e torna scorrendo verso l'alto. Nel registro del corso la tabella prende
+  // tutto lo schermo e la testata torna quando la tabella è di nuovo in cima.
+  // sul telefono, accanto ai pulsanti, l'anno sportivo si scrive corto: 2026-2027 → 26/27
+  const annoBreve = (e) => { const m = /^(\d{4})-(\d{4})$/.exec(e); return m ? m[1].slice(2) + '/' + m[2].slice(2) : e; };
+  const TELEFONO = window.matchMedia ? window.matchMedia('(max-width: 700px), (max-height: 560px)') : { matches: false };
+  const scorriP = { y: 0 }, scorriF = { y: 0 };
+  let fermoFino = 0;
+  // ---- sul telefono i pulsanti dei corsi stanno tutti in una videata: colonne (1, 2 o 3) e altezza dei pulsanti si
+  // calcolano dallo spazio libero sotto il titolo. Con pochi corsi i pulsanti restano di altezza normale.
+  const ALTA_MAX = 92, ALTA_COMODA = 44;
+  function adattaCorsi() {
+    const gr = $('.mm-grid.corsi');
+    if (!gr) return;
+    gr.classList.remove('adatta', 'r-alta', 'r-media', 'r-bassa', 'stretti');
+    gr.style.removeProperty('--col'); gr.style.removeProperty('--riga');
+    if (!TELEFONO.matches) return;
+    const n = gr.children.length, gap = 8;
+    const top = gr.getBoundingClientRect().top + window.scrollY;
+    const alto = Math.max(150, window.innerHeight - top - 14);
+    let scelta = null;
+    for (const col of [1, 2, 3, 4, 5]) {
+      if (col > 1 && gr.clientWidth / col < 96) break;
+      const righe = Math.ceil(n / col);
+      scelta = { col, h: (alto - gap * (righe - 1)) / righe };
+      if (scelta.h >= ALTA_COMODA) break; // meno colonne possibile: pulsanti più larghi
+    }
+    const h = Math.max(38, Math.min(ALTA_MAX, Math.floor(scelta.h)));
+    gr.style.setProperty('--col', String(scelta.col));
+    gr.style.setProperty('--riga', h + 'px');
+    gr.classList.add('adatta', h >= 80 ? 'r-alta' : h >= 50 ? 'r-media' : 'r-bassa');
+    if (gr.clientWidth / scelta.col < 140) gr.classList.add('stretti');
+  }
+  window.addEventListener('resize', () => { if (S.view === 'corsi') adattaCorsi(); });
+
+  function testaVia(via) {
+    if (!!S.testaVia === via) return;
+    S.testaVia = via; fermoFino = Date.now() + 300;
+    document.body.classList.toggle('testa-via', via);
+  }
+  function suScorri(ev) {
+    if (!TELEFONO.matches || S.vaiA || S.dialog) { scorriP.y = window.scrollY; return; }
+    const el = ev.target;
+    if (el && el.classList && el.classList.contains('foglio')) {
+      const y = el.scrollTop, d = y - scorriF.y; scorriF.y = y;
+      if (Date.now() < fermoFino) return;
+      if (y < 6) {
+        if (S.testaVia) { testaVia(false); window.scrollTo(0, 0); }
+      } else if (d > 3 && !S.testaVia) {
+        testaVia(true);
+        // la tabella sale in cima allo schermo e si allunga fino in fondo
+        const top = el.getBoundingClientRect().top + window.scrollY - 4;
+        window.scrollTo(0, Math.max(0, top));
+      }
+      return;
+    }
+    if (el !== document && el !== document.documentElement && el !== document.body) return;
+    const y = window.scrollY, d = y - scorriP.y; scorriP.y = y;
+    if (Date.now() < fermoFino) return;
+    const alta = ($('.testa') || {}).offsetHeight || 60;
+    if (y <= alta) testaVia(false);
+    else if (d > 6) testaVia(true);
+    else if (d < -14) testaVia(false);
   }
 
   // ------------------------------------------------------------------ vista: incassa
@@ -540,7 +616,7 @@
     const mesi = mesiCorso(c);
     const isc = iscrizioniCorso(c.id).sort((a, b) => socio(a.socio).nominativo.localeCompare(socio(b.socio).nominativo, 'it'));
     let h = '<div class="stack">' +
-      '<div class="row" style="align-items:center"><div style="flex:3 1 220px"><h2 style="font-size:18px">' + esc(titoloCorso(c)) + '</h2><div class="small muted">' + isc.length + ' iscritti · € ' + eur(c.quota) + ' al mese</div></div><div style="flex:0 0 auto"><button class="btn sm" data-act="iscrivi-corso">+ Iscrivi un socio</button></div></div>';
+      '<div class="row" style="align-items:center"><div style="flex:1 1 150px"><h2 style="font-size:18px">' + esc(titoloCorso(c)) + '</h2><div class="small muted">' + isc.length + ' iscritti · € ' + eur(c.quota) + ' al mese</div></div><div style="flex:0 0 auto"><button class="btn sm" data-act="iscrivi-corso">+ Iscrivi un socio</button></div></div>';
     if (!isc.length) return h + '<div class="panel empty">Nessun iscritto a questo corso nel ' + esc(S.es) + '.</div></div>';
     h += '<div class="panel foglio"><table class="reg"><thead><tr><th class="nome">Nominativo</th><th>Cert.</th><th>I</th>' + mesi.map((ym) => '<th title="' + esc(meseNome(ym)) + '">' + INIZIALI[Number(ym.slice(5, 7)) - 1] + '</th>').join('') + '</tr></thead><tbody>';
     isc.forEach((i) => {
@@ -1421,7 +1497,7 @@
 
   // ------------------------------------------------------------------ eventi
   function vai(v) {
-    S.view = v; S.dialog = null; S.vaiA = false;
+    S.view = v; S.dialog = null; S.vaiA = false; testaVia(false); scorriF.y = 0;
     if (location.hash.replace('#', '') !== v) { try { history.pushState(null, '', '#' + v); } catch (e) { /* */ } }
     render(); window.scrollTo(0, 0);
   }
@@ -1433,6 +1509,7 @@
     const h = location.hash.replace('#', '');
     if (!daLink) S.view = vistaValida(h) && h !== 'incassa' ? h : 'menu';
     if (location.hash !== '#' + S.view) history.replaceState(null, '', location.pathname + location.search + '#' + S.view);
+    document.addEventListener('scroll', suScorri, { capture: true, passive: true });
     window.addEventListener('hashchange', () => { const v = location.hash.replace('#', ''); if (vistaValida(v) && (v !== S.view || S.vaiA)) vai(v); });
     document.addEventListener('click', (ev) => {
       const t = ev.target;
