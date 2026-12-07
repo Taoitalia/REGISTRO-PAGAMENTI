@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = 'e155f2bd';
+  const VERSIONE_APP = '00f7c136';
   const KEY = 'registro-pagamenti:v1';
   // avvisi: avvisi WhatsApp dei certificati medici (script del Foglio Google dalla versione 4)
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti', 'avvisi'];
@@ -258,7 +258,6 @@
     soci: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.8.7 3 2.3 3.5 5.2"/></svg>',
     ultimi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
     cruscotto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 17a9 9 0 1 1 17 0"/><path d="M12 13l4-5"/><circle cx="12" cy="13.5" r="1.4"/><path d="M3 20h18"/></svg>',
-    avvisi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10.3 20a1.9 1.9 0 0 0 3.4 0"/></svg>',
     menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
     indietro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
     avanti: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>',
@@ -272,7 +271,6 @@
     { id: 'incassa', titolo: 'Carica un pagamento', desc: 'Cerca il socio, scegli i mesi e come paga' },
     { id: 'corsi', titolo: 'Vedi i corsi', desc: 'Il registro di ogni corso, come nel foglio Excel' },
     { id: 'soci', titolo: 'Visualizza i soci', desc: 'Elenco con telefono, certificato medico e corsi' },
-    { id: 'avvisi', titolo: 'Avvisi dei certificati', desc: 'Messaggi WhatsApp per i certificati in scadenza, scaduti o mancanti' },
     { id: 'ultimi', titolo: 'Visualizza i pagamenti ricevuti', desc: 'Gli incassi registrati, giorno per giorno' },
     { id: 'cruscotto', titolo: 'Guarda l’andamento', desc: 'Il cruscotto del Bilancio: risultati, fondi, cassa e banca' },
     { id: 'altro', titolo: 'Impostazioni e altro', desc: 'Foglio Google, dispositivo, WhatsApp, corsi, copia dei dati' }
@@ -288,9 +286,9 @@
       const cs = corsiAttivi();
       r.corsi = { t: cs.length + (cs.length === 1 ? ' corso' : ' corsi') };
       const att = vivi('soci').filter((so) => so.attivo !== false);
-      r.soci = { t: att.length + (att.length === 1 ? ' socio attivo' : ' soci attivi') };
-      const AV = avvisiOra();
-      r.avvisi = AV.da.length ? { t: AV.da.length + ' da avvisare', avviso: true } : { t: 'nessuno da avvisare' };
+      const CU = corsiUltimi();
+      const da = att.filter((so) => { const x = avvisoSocio(so, CU); return x && !x.fatto; }).length;
+      r.soci = da ? { t: da + ' da avvisare per il certificato', avviso: true } : { t: att.length + (att.length === 1 ? ' socio attivo' : ' soci attivi') };
       const dc = versamenti().filter((v) => v.mezzo === 'allenatore' && v.righe.some((p) => p.esercizio === S.es));
       if (dc.length) r.ultimi = { t: '€ ' + eur(r2(dc.reduce((x, v) => x + v.righe.reduce((y, p) => y + importoPag(p), 0), 0))) + ' presso gli allenatori', avviso: true };
       r.cruscotto = { t: S.cr ? 'dati del Bilancio' + (S.cr.creato ? ' del ' + new Date(S.cr.creato).toLocaleDateString('it-IT') : '') : 'arriva dal Bilancio' };
@@ -366,7 +364,7 @@
       '<div class="testa' + (S.view !== 'menu' ? ' con-nav' : '') + '"><header class="top"><h1><span class="t-lungo">Registro pagamenti</span><span class="t-corto">Pagamenti</span></h1>' +
       '<select id="es" aria-label="Anno sportivo">' + esercizi().map((e) => '<option value="' + esc(e) + '"' + (e === S.es ? ' selected' : '') + '>' + esc(TELEFONO.matches && S.view !== 'menu' ? annoBreve(e) : e) + '</option>').join('') + '</select>' +
       '<span id="sync">' + htmlSync() + '</span></header>' + htmlNav() + '</div>' +
-      '<main class="v-' + S.view + '">' + ({ menu: viewMenu, incassa: viewIncassa, corsi: viewCorsi, corso: viewCorso, soci: viewSoci, ultimi: viewUltimi, avvisi: viewAvvisi, cruscotto: viewCruscotto, altro: viewAltro }[S.view] || viewMenu)() + '</main>';
+      '<main class="v-' + S.view + '">' + ({ menu: viewMenu, incassa: viewIncassa, corsi: viewCorsi, corso: viewCorso, soci: viewSoci, ultimi: viewUltimi, cruscotto: viewCruscotto, altro: viewAltro }[S.view] || viewMenu)() + '</main>';
     renderDialog();
     if (att) { const n = document.getElementById(att); if (n && n.tagName === 'INPUT') { const v = n.value; n.focus(); try { n.setSelectionRange(v.length, v.length); } catch (e) { /* */ } } }
     if (S.view === 'corsi') adattaCorsi();
@@ -443,7 +441,7 @@
     gr.classList.add('adatta', h >= 80 ? 'r-alta' : h >= 50 ? 'r-media' : 'r-bassa');
     if (gr.clientWidth / scelta.col < 140) gr.classList.add('stretti');
   }
-  // ---- Menù principale a misura di schermo: i pulsanti (sette) stanno sempre nella videata. Colonne (2 in verticale,
+  // ---- Menù principale a misura di schermo: i sei pulsanti stanno sempre nella videata. Colonne (2 in verticale,
   // 3 in orizzontale o su schermi larghi) e altezza si calcolano dallo spazio libero; se il testo non ci sta si
   // toglie un pezzo alla volta: prima la descrizione, poi si rimpicciolisce, infine resta solo il titolo (con un
   // pallino arancione al posto dell'avviso).
@@ -720,11 +718,12 @@
     const a = (AVVISO_NOME[avvisoCert(st)] || '').toLowerCase();
     return 'Valido fino al ' + fmtData(st.scad) + (st.giorni === 0 ? ' (scade oggi)' : ' (scade tra ' + giorniTesto(st.giorni) + ')') + (a ? ': ' + a : '');
   }
-  // nell'elenco dei soci: niente se mancano più di 60 giorni alla scadenza, altrimenti l'avviso con il colore della fase
-  function statoCert(so) {
+  // nell'elenco dei soci: niente se mancano più di 60 giorni alla scadenza (o per i soci di Acqui Terme, che segue
+  // l'istruttore), altrimenti l'avviso con il colore della fase
+  function statoCert(so, CU) {
     const st = faseCert(so.scadenzaCert, so.id);
     const a = avvisoCert(st);
-    if (!a) return '';
+    if (!a || socioAcqui(so.id, CU)) return '';
     const data = st.scad ? ggmm(st.scad) + '/' + st.scad.slice(2, 4) : '';
     const t = a === 'mancante' ? 'senza certificato' : a === 'scaduto' ? 'certificato scaduto' : a === 's30' ? 'cert. scade a breve: ' + data : 'cert. scade il ' + data;
     return '<span class="pill cert-pill c-' + st.fase + '" title="' + esc(titoloCert(st)) + '">' + esc(t) + '</span>';
@@ -733,38 +732,53 @@
     const toks = norm(S.qSoci).split(' ').filter(Boolean);
     const f = S.fSoci || '';
     const conPag = new Set(vivi('pagamenti').filter((p) => p.esercizio === S.es).map((p) => p.socio));
+    const CU = corsiUltimi();
+    const avv = new Map(vivi('soci').map((s) => [s.id, avvisoSocio(s, CU)]));
     const lst = vivi('soci').filter((s) => toks.every((t) => norm(s.nominativo).includes(t)))
-      .filter((s) => (f === 'senza' ? !conPag.has(s.id) : f === 'nonattivi' ? s.attivo === false : f === 'attivi' ? s.attivo !== false : f === 'cert' ? s.attivo !== false && !!avvisoCert(faseCert(s.scadenzaCert, s.id)) : true))
+      .filter((s) => (f === 'senza' ? !conPag.has(s.id) : f === 'nonattivi' ? s.attivo === false : f === 'attivi' ? s.attivo !== false : f === 'cert' ? !!avv.get(s.id) : f === 'avvisare' ? !!avv.get(s.id) && !avv.get(s.id).fatto : true))
       // certificati da guardare: prima i mancanti, poi dal più scaduto al più lontano
-      .sort(f === 'cert' ? (a, b) => { const x = faseCert(a.scadenzaCert, a.id).giorni, y = faseCert(b.scadenzaCert, b.id).giorni; return (x === null ? -1e6 : x) - (y === null ? -1e6 : y) || a.nominativo.localeCompare(b.nominativo, 'it'); } : (a, b) => a.nominativo.localeCompare(b.nominativo, 'it'));
+      .sort(f === 'cert' || f === 'avvisare' ? (a, b) => { const x = faseCert(a.scadenzaCert, a.id).giorni, y = faseCert(b.scadenzaCert, b.id).giorni; return (x === null ? -1e6 : x) - (y === null ? -1e6 : y) || a.nominativo.localeCompare(b.nominativo, 'it'); } : (a, b) => a.nominativo.localeCompare(b.nominativo, 'it'));
     let h = '<div class="stack"><div class="row" style="align-items:end"><label class="field" style="flex:3 1 220px"><span>Cerca</span><input class="in" id="cerca-soci" type="search" value="' + esc(S.qSoci) + '" placeholder="Nome o cognome"></label>' +
-      '<label class="field" style="flex:1 1 180px"><span>Mostra</span><select class="in" id="soci-filtro">' + [['', 'Tutti'], ['attivi', 'Attivi'], ['cert', 'Certificati da guardare'], ['nonattivi', 'Non attivi'], ['senza', 'Senza pagamenti nel ' + S.es]].map(([k, l]) => '<option value="' + k + '"' + (k === f ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></label>' +
+      '<label class="field" style="flex:1 1 180px"><span>Mostra</span><select class="in" id="soci-filtro">' + [['', 'Tutti'], ['attivi', 'Attivi'], ['cert', 'Certificati da guardare'], ['avvisare', 'Da avvisare per il certificato'], ['nonattivi', 'Non attivi'], ['senza', 'Senza pagamenti nel ' + S.es]].map(([k, l]) => '<option value="' + k + '"' + (k === f ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></label>' +
       '<div style="flex:0 0 auto"><button class="btn primary" data-act="nuovo-socio">+ Nuovo socio</button></div></div>';
     h += '<div class="panel"><div class="lista">' + (lst.length ? lst.slice(0, 300).map((so) => {
       const isc = iscrizioniSocio(so.id);
       const ct = contattiHtml(so.telefono);
-      return (ct ? '<div class="voce-riga">' : '') + '<button class="voce" data-socio-ed="' + esc(so.id) + '"><span class="t"><b>' + esc(so.nominativo) + (so.attivo === false ? ' <span class="pill">non attivo</span>' : '') + '</b><small>' + esc(isc.map((i) => nomeCorso(corso(i.corso))).join(', ') || 'nessun corso nel ' + S.es) + (so.telefono ? ' · ' + esc(so.telefono) : '') + '</small></span><span class="r">' + statoCert(so) + '</span></button>' + (ct ? ct + '</div>' : '');
+      return (ct ? '<div class="voce-riga">' : '') + '<button class="voce" data-socio-ed="' + esc(so.id) + '"><span class="t"><b>' + esc(so.nominativo) + (so.attivo === false ? ' <span class="pill">non attivo</span>' : '') + '</b><small>' + esc(isc.map((i) => nomeCorso(corso(i.corso))).join(', ') || 'nessun corso nel ' + S.es) + (so.telefono ? ' · ' + esc(so.telefono) : '') + '</small></span><span class="r">' + statoCert(so, CU) + (avv.get(so.id) && !avv.get(so.id).fatto ? '<small class="avv-da">da avvisare</small>' : '') + '</span></button>' + (ct ? ct + '</div>' : '');
     }).join('') : '<div class="empty">Nessun socio.</div>') + '</div></div>';
     return h + '<p class="small muted">' + lst.length + ' soci</p></div>';
   }
 
-  // ------------------------------------------------------------------ vista: avvisi dei certificati
+  // ------------------------------------------------------------------ avvisi dei certificati (nella scheda del socio)
   // Come nel Bilancio: un messaggio WhatsApp quando il certificato entra nei 60 giorni dalla scadenza, negli ultimi 30,
-  // quando è scaduto e quando manca; un testo per i minori e uno per gli adulti, con il solo nome del socio. I testi,
-  // minore o adulto e il nome arrivano dal Bilancio con la copia del cruscotto (certMsg, certSoci); senza, i testi
-  // predefiniti e quello per gli adulti. Ogni avviso parte una volta per ogni scadenza: quelli mandati vanno nella
-  // tabella «avvisi» del Foglio Google (script dalla versione 4), che legge anche il Bilancio. Ai soci dei corsi di
-  // Acqui Terme non si manda niente: li segue l'istruttore.
+  // quando è scaduto e quando manca; un testo per i minori e uno per gli adulti, con il solo nome del socio. Minore o
+  // adulto: come dice il Bilancio (data di nascita del libro soci); senza, dai corsi: sono adulti solo i soci di Tai Chi
+  // e di Kung Fu Adulti, gli altri sono minorenni. Testi e nome arrivano dal Bilancio con la copia del cruscotto
+  // (certMsg, certSoci); senza, i testi predefiniti. Ogni avviso parte una volta per ogni scadenza: quelli mandati vanno
+  // nella tabella «avvisi» del Foglio Google (script dalla versione 4), che legge anche il Bilancio. Ai soci dei corsi
+  // di Acqui Terme non si segnala niente: i loro certificati li segue l'istruttore.
   const infoCert = (sid) => (S.cr && S.cr.certSoci && S.cr.certSoci[sid]) || null;
   const idAvviso = (sid, a, scad) => 'cert-' + sid + '-' + a + '-' + (scad || 'nessuna');
   const avvisiAttivi = () => collegato() && Number(S.versioneFoglio) >= 4;
-  function socioAcqui(sid) {
+  // corsi di ogni socio nell'ultimo anno sportivo in cui ne ha: socio → [corsi]
+  function corsiUltimi() {
+    const m = new Map(), ultimo = new Map();
+    vivi('iscrizioni').forEach((i) => {
+      const c = corso(i.corso);
+      if (!c || c.eliminato) return;
+      const es = String(i.esercizio || ''), u = ultimo.get(i.socio);
+      if (u === undefined || es > u) { ultimo.set(i.socio, es); m.set(i.socio, [c]); } else if (es === u && !m.get(i.socio).includes(c)) m.get(i.socio).push(c);
+    });
+    return m;
+  }
+  const nomiCorsi = (cs) => (cs || []).reduce((a, c) => a.concat([c.nome, c.titolo]), []);
+  const socioAcqui = (sid, CU) => { const i = infoCert(sid); return !!(i && i.aq) || nomiCorsi((CU || corsiUltimi()).get(sid)).some((n) => Core.isAcqui(n)); };
+  // minore o adulto e da dove si sa: eta = 'bilancio' (dal Bilancio), 'corsi' oppure 'non nota' (adulto)
+  function chiSocio(sid, CU) {
     const i = infoCert(sid);
-    if (i && i.aq) return true;
-    const isc = vivi('iscrizioni').filter((x) => x.socio === sid && corso(x.corso));
-    if (!isc.length) return false;
-    const ult = isc.reduce((m, x) => (String(x.esercizio || '') > m ? String(x.esercizio || '') : m), '');
-    return isc.some((x) => String(x.esercizio || '') === ult && (Core.isAcqui(corso(x.corso).nome) || Core.isAcqui(corso(x.corso).titolo)));
+    if (i && i.n && !i.nn) return { chi: i.m ? 'minore' : 'adulto', eta: 'bilancio' };
+    const d = Core.minoreDaCorsi(nomiCorsi((CU || corsiUltimi()).get(sid)));
+    return d === null ? { chi: 'adulto', eta: 'non nota' } : { chi: d ? 'minore' : 'adulto', eta: 'corsi' };
   }
   // avviso già mandato (dall'app o dal Bilancio) per questa scadenza; null se non c'è o se è stato annullato
   function avvisoFatto(sid, a, scad) {
@@ -775,81 +789,60 @@
   }
   function nomeMsg(so) {
     const i = infoCert(so.id);
-    if (i && i.n) return i.n;
-    return Core.maiuscola(String(so.nome || so.cognome || so.nominativo || '').trim());
+    return i && i.n ? i.n : Core.maiuscola(String(so.nome || so.cognome || so.nominativo || '').trim());
   }
   function testoAvviso(r) {
     const mod = { ...Core.enteDefault().certMsg, ...((S.cr && S.cr.certMsg) || {}) }[r.a + '_' + r.chi] || '';
     return Core.testoMsgCert(mod, { nome: r.nome, scad: r.st.scad, giorni: r.st.giorni, associazione: (S.cr && S.cr.certAssoc) || '' });
   }
-  function avvisiOra() {
-    const out = { da: [], fatti: [], acqui: [] };
-    vivi('soci').filter((so) => so.attivo !== false).forEach((so) => {
-      const i = infoCert(so.id);
-      if (i && i.no) return; // nel Bilancio non è da avvisare (recesso, da escludere)
-      const st = faseCert(so.scadenzaCert, so.id);
-      const a = avvisoCert(st);
-      if (!a) return;
-      const r = { so, st, a, chi: i && i.m ? 'minore' : 'adulto', etaNota: !!i && !i.nn, nome: nomeMsg(so), tel: numeroTel(so.telefono) };
-      if (socioAcqui(so.id)) { out.acqui.push(r); return; }
-      r.fatto = avvisoFatto(so.id, a, st.scad);
-      (r.fatto ? out.fatti : out.da).push(r);
-    });
-    const urg = (x, y) => (x.st.giorni === null ? -1e6 : x.st.giorni) - (y.st.giorni === null ? -1e6 : y.st.giorni) || String(x.so.nominativo).localeCompare(String(y.so.nominativo), 'it');
-    out.da.sort(urg); out.acqui.sort(urg);
-    out.fatti.sort((x, y) => String(y.fatto.il || '').localeCompare(String(x.fatto.il || '')) || urg(x, y));
-    return out;
+  // l'avviso del certificato di un socio; null se non c'è niente da segnalare (nessun avviso, non attivo, sotto i
+  // 6 anni, Acqui Terme, da non avvisare per il Bilancio). CU: corsiUltimi(), per non rifarlo a ogni socio.
+  function avvisoSocio(so, CU) {
+    if (!so || so.attivo === false) return null;
+    const i = infoCert(so.id);
+    if (i && i.no) return null;
+    const st = faseCert(so.scadenzaCert, so.id);
+    const a = avvisoCert(st);
+    if (!a || socioAcqui(so.id, CU)) return null;
+    const c = chiSocio(so.id, CU);
+    return { so, st, a, chi: c.chi, eta: c.eta, nome: nomeMsg(so), tel: numeroTel(so.telefono), fatto: avvisoFatto(so.id, a, st.scad) };
   }
   function segnaAvviso(sid, modo) {
-    const r = avvisiOra().da.find((x) => x.so.id === sid);
-    if (!r || !avvisiAttivi()) return;
+    const r = avvisoSocio(socio(sid));
+    if (!r || r.fatto || !avvisiAttivi()) return;
     const id = idAvviso(sid, r.a, r.st.scad);
     const prima = S.dati.avvisi[id] ? { ...S.dati.avvisi[id] } : null;
     scrivi('avvisi', { id, socio: sid, avviso: r.a, scadenza: r.st.scad || '', il: adesso(), modo, dispositivo: S.conf.dispositivo, eliminato: false });
     fatto();
-    const resto = avvisiOra().da.length;
-    toast((modo === 'mano' ? r.so.nominativo + ' segnato come avvisato' : 'Messaggio per ' + r.so.nominativo + ' aperto in WhatsApp: premi Invia') + (resto ? '. Ne restano ' + resto + '.' : '. Non ne restano altri.'), '', { label: 'Annulla', fn: () => { scrivi('avvisi', { ...(prima || S.dati.avvisi[id]), dispositivo: S.conf.dispositivo, eliminato: true }); fatto(); } });
+    toast(modo === 'mano' ? r.so.nominativo + ' segnato come avvisato.' : 'Messaggio per ' + r.so.nominativo + ' aperto in WhatsApp: premi Invia.', '', { label: 'Annulla', fn: () => { scrivi('avvisi', { ...(prima || S.dati.avvisi[id]), dispositivo: S.conf.dispositivo, eliminato: true }); fatto(); } });
   }
   function annullaAvviso(id) {
     const x = S.dati.avvisi[id];
     if (!x || !avvisiAttivi()) return;
     scrivi('avvisi', { ...x, dispositivo: S.conf.dispositivo, eliminato: true }); // il Bilancio lo toglie anche se l'aveva segnato lui
     fatto();
-    toast('Avviso annullato: torna tra quelli da mandare.');
+    toast('Avviso annullato: torna da mandare.');
   }
-  function viewAvvisi() {
-    const AV = avvisiOra();
+  // riquadro «Avviso del certificato» nella scheda del socio (v: i dati della scheda, forse non ancora salvati)
+  function avvisoSchedaHtml(so, v) {
+    const r = avvisoSocio(so);
+    if (!r) return '';
+    const chi = r.chi + (r.eta === 'corsi' ? ' (dai corsi)' : r.eta === 'non nota' ? ' (età non nota)' : '');
+    let h = '<div class="avv-scheda' + (r.fatto ? ' fatto' : '') + '"><div class="avv-h"><b>Avviso del certificato</b><span class="small muted">' + esc(AVVISO_NOME[r.a]) + ' · ' + esc(chi) + '</span></div>';
+    if (dataCert(v.scadenzaCert) !== dataCert(so.scadenzaCert)) return h + '<p class="small muted">Salva la scheda con la nuova scadenza: l’avviso si aggiorna.</p></div>';
     const ok = avvisiAttivi();
-    let h = '<div class="stack"><div class="mm-head sm"><span class="mm-ic">' + ICONE.avvisi + '</span><div><h2>Avvisi dei certificati</h2><p class="small muted">Un messaggio WhatsApp quando il certificato medico entra nei 60 giorni dalla scadenza, negli ultimi 30, quando è scaduto e quando manca. «Apri WhatsApp» apre la chat con il testo già scritto: premi Invia e torna qui per il prossimo.</p></div></div>';
-    const msgs = [];
-    if (!collegato()) msgs.push('<div class="msg warn">Per mandare gli avvisi collega l’app al Foglio Google in «Impostazioni e altro»: così il Bilancio sa chi è già stato avvisato.</div>');
-    else if (!ok) msgs.push('<div class="msg warn">' + (S.versioneFoglio ? 'Per mandare gli avvisi dall’app va aggiornato lo script del Foglio Google (versione 4): vedi il LEGGIMI dell’app. Fino ad allora gli avvisi si mandano dal Bilancio.' : 'Sincronizza l’app con il Foglio Google per mandare gli avvisi.') + '</div>');
-    if (!S.cr || !S.cr.certSoci) msgs.push('<div class="msg">I testi, il nome e se il socio è minore arrivano dal Bilancio quando viene aperto sul PC collegato al Foglio Google; per ora valgono i testi predefiniti per gli adulti.</div>');
-    if (msgs.length) h += '<div class="stack">' + msgs.join('') + '</div>';
-    h += '<div class="panel"><div class="pad avv-tit"><b>Da avvisare</b> <span class="muted small">' + AV.da.length + '</span></div>';
-    h += AV.da.length ? '<div class="lista">' + AV.da.map((r) => {
-      const testo = testoAvviso(r);
-      const link = r.tel ? 'https://wa.me/' + r.tel + '?text=' + encodeURIComponent(testo) : '';
-      return '<div class="avv-card"><div class="avv-h"><b>' + esc(r.so.nominativo) + '</b> ' + statoCert(r.so) + '</div>' +
-        '<div class="small muted">' + esc(AVVISO_NOME[r.a]) + ' · ' + (r.chi === 'minore' ? 'minore' : 'adulto' + (r.etaNota ? '' : ' (età non nota)')) + ' · ' + (r.so.telefono ? 'WhatsApp ' + esc(r.so.telefono) : '<b>senza numero</b>') + '</div>' +
-        '<details class="avv-testo"><summary>Testo del messaggio</summary><div class="avv-msg">' + esc(testo) + '</div></details>' +
-        '<div class="avv-az">' + (link && ok ? '<a class="btn primary" href="' + esc(link) + '" target="_blank" rel="noopener" data-avv-invia="' + esc(r.so.id) + '">' + ICONA_MSG + 'Apri WhatsApp</a>' : '<button class="btn primary" disabled>' + ICONA_MSG + 'Apri WhatsApp</button>') +
-        (r.tel ? '' : '<button class="btn" data-socio-ed="' + esc(r.so.id) + '">Scrivi il numero</button>') +
-        '<button class="btn" data-avv-segna="' + esc(r.so.id) + '"' + (ok ? '' : ' disabled') + ' title="Per chi hai già avvisato in un altro modo">Segna come avvisato</button></div></div>';
-    }).join('') + '</div>' : '<div class="empty">Nessuno da avvisare.</div>';
-    h += '</div>';
-    if (AV.fatti.length) {
-      h += '<details class="panel"><summary class="pad avv-tit"><b>Già avvisati</b> <span class="muted small">' + AV.fatti.length + '</span></summary><div class="lista">' + AV.fatti.map((r) => {
-        const f = r.fatto;
-        const quando = f.dalBilancio ? 'dal Bilancio' : (f.il ? 'il ' + fmtData(String(f.il).slice(0, 10)) : '') + (f.dispositivo ? ' da ' + (f.dispositivo === 'Bilancio' ? 'il Bilancio' : f.dispositivo) : '') + (f.modo === 'mano' ? ' (segnato a mano)' : '');
-        return '<div class="avv-card fatto"><div class="avv-h"><b>' + esc(r.so.nominativo) + '</b> ' + statoCert(r.so) + '</div><div class="small muted">' + esc(AVVISO_NOME[r.a]) + ' · avvisato ' + esc(quando) + '</div>' +
-          (!f.dalBilancio && ok ? '<div class="avv-az"><button class="btn sm ghost" data-avv-annulla="' + esc(f.id) + '">Annulla l’avviso</button></div>' : '') + '</div>';
-      }).join('') + '</div></details>';
+    if (r.fatto) {
+      const f = r.fatto;
+      const quando = f.dalBilancio ? 'dal Bilancio' : (f.il ? 'il ' + fmtData(String(f.il).slice(0, 10)) : '') + (f.dispositivo ? (f.dispositivo === 'Bilancio' ? ' dal Bilancio' : ' da ' + f.dispositivo) : '') + (f.modo === 'mano' ? ' (segnato a mano)' : '');
+      return h + '<p class="small">Avvisato ' + esc(quando) + '.</p>' + (!f.dalBilancio && ok ? '<div class="avv-az"><button class="btn sm ghost" data-avv-annulla="' + esc(f.id) + '">Annulla l’avviso</button></div>' : '') + '</div>';
     }
-    if (AV.acqui.length) {
-      h += '<details class="panel"><summary class="pad avv-tit"><b>Acqui Terme: ci pensa l’istruttore</b> <span class="muted small">' + AV.acqui.length + '</span></summary><div class="lista">' +
-        AV.acqui.map((r) => '<div class="avv-card fatto"><div class="avv-h"><b>' + esc(r.so.nominativo) + '</b> ' + statoCert(r.so) + '</div><div class="small muted">' + esc(AVVISO_NOME[r.a]) + ' · nessun messaggio dall’app</div></div>').join('') + '</div></details>';
-    }
+    const testo = testoAvviso(r);
+    const link = r.tel ? 'https://wa.me/' + r.tel + '?text=' + encodeURIComponent(testo) : '';
+    h += '<details class="avv-testo"><summary>Testo del messaggio</summary><div class="avv-msg">' + esc(testo) + '</div></details>';
+    if (!ok) h += '<p class="small muted">' + (!collegato() ? 'Per mandare gli avvisi collega l’app al Foglio Google in «Impostazioni e altro»: così il Bilancio sa chi è già stato avvisato.' : S.versioneFoglio ? 'Per mandare gli avvisi dall’app va aggiornato lo script del Foglio Google (versione 4): vedi il LEGGIMI dell’app. Fino ad allora gli avvisi si mandano dal Bilancio.' : 'Sincronizza l’app con il Foglio Google per mandare gli avvisi.') + '</p>';
+    else if (!r.tel) h += '<p class="small muted">Manca il numero WhatsApp: scrivilo qui sopra e salva.</p>';
+    h += '<div class="avv-az">' + (link && ok ? '<a class="btn primary" href="' + esc(link) + '" target="_blank" rel="noopener" data-avv-invia="' + esc(so.id) + '">' + ICONA_MSG + 'Manda l’avviso</a>' : '<button class="btn primary" disabled>' + ICONA_MSG + 'Manda l’avviso</button>') +
+      '<button class="btn" data-avv-segna="' + esc(so.id) + '"' + (ok ? '' : ' disabled') + ' title="Per chi hai già avvisato in un altro modo">Segna come avvisato</button></div>';
     return h + '</div>';
   }
 
@@ -1273,6 +1266,7 @@
       '<label class="small cert-spunta"><input type="checkbox" disabled' + (stv.scad ? ' checked' : '') + '> Certificato medico consegnato</label>' +
       '<p class="small muted cert-stato">' + esc(stv.fase === 'mancante' ? 'Si spunta da sola quando scrivi la data di scadenza.' : titoloCert(stv) + '.') + '</p>';
     if (so && numeroTel(so.telefono)) h += contattiHtml(so.telefono, true);
+    if (so) h += avvisoSchedaHtml(so, v);
     // corsi dell'anno
     const isc = so ? iscrizioniSocio(so.id) : [];
     const giaIsc = new Set(isc.map((i) => i.corso));
