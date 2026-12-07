@@ -299,10 +299,11 @@ table.reg .cert { font-size: 11.5px; padding: 0 6px; text-align: center; white-s
 .c-giallo { --cbg: #f2cc1f; --cfg: #2b2400; }
 .c-arancione { --cbg: #ef8a1c; --cfg: #2a1500; }
 .c-scaduto, .c-mancante { --cbg: #c4372a; --cfg: #ffffff; }
+.c-esente { --cbg: #8f9a95; --cfg: #ffffff; } /* sotto i 6 anni: certificato non obbligatorio */
 table.reg td.cert { background: var(--cbg); color: var(--cfg); font-weight: 700; }
 .pill.cert-pill { background: var(--cbg); color: var(--cfg); }
 input.in.cert-in { background: var(--cbg); color: var(--cfg); border-color: var(--cbg); font-weight: 700; font-variant-numeric: tabular-nums; color-scheme: light; }
-input.in.cert-in.c-verde, input.in.cert-in.c-scaduto, input.in.cert-in.c-mancante { color-scheme: dark; }
+input.in.cert-in.c-verde, input.in.cert-in.c-scaduto, input.in.cert-in.c-mancante, input.in.cert-in.c-esente { color-scheme: dark; }
 .cert-spunta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cert-spunta input { width: 18px; height: 18px; }
 .cert-stato { margin: 2px 0 0 26px; }

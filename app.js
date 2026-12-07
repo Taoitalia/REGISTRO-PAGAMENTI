@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = 'd5f79670';
+  const VERSIONE_APP = '48dfa629';
   const KEY = 'registro-pagamenti:v1';
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti'];
   // «allenatore»: contanti incassati dall'allenatore e non ancora consegnati in cassa (in rosso finché non arrivano)
@@ -286,7 +286,7 @@
       const cs = corsiAttivi();
       r.corsi = { t: cs.length + (cs.length === 1 ? ' corso' : ' corsi') };
       const att = vivi('soci').filter((so) => so.attivo !== false);
-      const avv = att.map((so) => avvisoCert(faseCert(so.scadenzaCert)));
+      const avv = att.map((so) => avvisoCert(faseCert(so.scadenzaCert, so.id)));
       const nc = avv.filter((a) => a === 'scaduto' || a === 'mancante').length, ns = avv.filter((a) => a === 's60' || a === 's30').length;
       r.soci = nc && ns ? { t: 'certificati: ' + nc + (nc === 1 ? ' scaduto o mancante, ' : ' scaduti o mancanti, ') + ns + ' in scadenza', avviso: true } :
         nc ? { t: nc + (nc === 1 ? ' certificato scaduto o mancante' : ' certificati scaduti o mancanti'), avviso: true } :
@@ -667,7 +667,7 @@
       const so = socio(i.socio);
       const st = situazione(so.id);
       const nd = nonDovuti(i);
-      const stc = faseCert(so.scadenzaCert);
+      const stc = faseCert(so.scadenzaCert, so.id);
       const cert = '<td class="cert c-' + stc.fase + '" title="' + esc(titoloCert(stc)) + '">' + (stc.scad ? esc(ggmm(stc.scad) + '/' + stc.scad.slice(2, 4)) : '—') + '</td>';
       h += '<tr><td class="nome"><button data-socio-ed="' + esc(so.id) + '">' + esc(so.nominativo) + '</button></td>' + cert;
       const cellaHtml = (k, label, isIscr) => {
@@ -708,20 +708,27 @@
     const d = new Date(Date.UTC(y, mo - 1, g));
     return y < 2000 || y > 2100 || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== g ? '' : t;
   }
-  // → { fase, scad, giorni } (giorni alla scadenza: 0 il giorno stesso, negativi se scaduto)
-  function faseCert(scad) {
+  // I minori fino a 6 anni non compiuti non hanno l'obbligo del certificato: grigio, nessun avviso. Le date di nascita
+  // sono nel libro soci del Bilancio, che con la copia del cruscotto manda l'elenco: { id del socio: sesto compleanno }.
+  const esenteFino = (sid) => { const m = S.cr && S.cr.certEsenti; const f = m && sid ? m[sid] : ''; return f && oggi() < f ? f : ''; };
+  // → { fase, scad, giorni } (giorni alla scadenza: 0 il giorno stesso, negativi se scaduto); sid: il socio (per
+  // sapere se ha meno di 6 anni)
+  function faseCert(scad, sid) {
     const d = dataCert(scad);
+    const g = d ? Math.round((Date.parse(d + 'T12:00:00Z') - Date.parse(oggi() + 'T12:00:00Z')) / 864e5) : null;
+    const fino = esenteFino(sid);
+    if (fino) return { fase: 'esente', scad: d, giorni: g, fino };
     if (!d) return { fase: 'mancante', scad: '', giorni: null };
-    const g = Math.round((Date.parse(d + 'T12:00:00Z') - Date.parse(oggi() + 'T12:00:00Z')) / 864e5);
     return { fase: g < 0 ? 'scaduto' : g < CERT_ARANCIO ? 'arancione' : g <= CERT_GIALLO ? 'giallo' : 'verde', scad: d, giorni: g };
   }
   const giorniTesto = (g) => Math.abs(g) + (Math.abs(g) === 1 ? ' giorno' : ' giorni');
   // ---- avvisi, come nel Bilancio (i colori restano quelli qui sopra): certificato in scadenza tra 60 e 30 giorni,
   // entro 30 giorni, scaduto, mancante. Oltre i 60 giorni il certificato non è da guardare.
   const AVVISO_PRIMO = 60, AVVISO_SECONDO = 30;
-  const avvisoCert = (st) => (st.fase === 'mancante' || st.fase === 'scaduto' ? st.fase : st.giorni <= AVVISO_SECONDO ? 's30' : st.giorni <= AVVISO_PRIMO ? 's60' : '');
+  const avvisoCert = (st) => (st.fase === 'esente' ? '' : st.fase === 'mancante' || st.fase === 'scaduto' ? st.fase : st.giorni === null ? '' : st.giorni <= AVVISO_SECONDO ? 's30' : st.giorni <= AVVISO_PRIMO ? 's60' : '');
   const NOME_AVVISO = { s60: 'in scadenza tra 60 e 30 giorni', s30: 'in scadenza entro 30 giorni' };
   function titoloCert(st) {
+    if (st.fase === 'esente') return 'Certificato non obbligatorio sotto i 6 anni (fino al ' + fmtData(st.fino) + ')' + (st.scad ? '; scadenza scritta: ' + fmtData(st.scad) : '');
     if (st.fase === 'mancante') return 'Certificato medico non consegnato: manca la data di scadenza';
     if (st.fase === 'scaduto') return 'Certificato scaduto il ' + fmtData(st.scad) + ' (da ' + giorniTesto(st.giorni) + ')';
     const a = NOME_AVVISO[avvisoCert(st)];
@@ -729,7 +736,7 @@
   }
   // nell'elenco dei soci: niente se mancano più di 60 giorni alla scadenza, altrimenti l'avviso con il colore della fase
   function statoCert(so) {
-    const st = faseCert(so.scadenzaCert);
+    const st = faseCert(so.scadenzaCert, so.id);
     const a = avvisoCert(st);
     if (!a) return '';
     const data = st.scad ? ggmm(st.scad) + '/' + st.scad.slice(2, 4) : '';
@@ -741,9 +748,9 @@
     const f = S.fSoci || '';
     const conPag = new Set(vivi('pagamenti').filter((p) => p.esercizio === S.es).map((p) => p.socio));
     const lst = vivi('soci').filter((s) => toks.every((t) => norm(s.nominativo).includes(t)))
-      .filter((s) => (f === 'senza' ? !conPag.has(s.id) : f === 'nonattivi' ? s.attivo === false : f === 'attivi' ? s.attivo !== false : f === 'cert' ? s.attivo !== false && !!avvisoCert(faseCert(s.scadenzaCert)) : true))
+      .filter((s) => (f === 'senza' ? !conPag.has(s.id) : f === 'nonattivi' ? s.attivo === false : f === 'attivi' ? s.attivo !== false : f === 'cert' ? s.attivo !== false && !!avvisoCert(faseCert(s.scadenzaCert, s.id)) : true))
       // certificati da guardare: prima i mancanti, poi dal più scaduto al più lontano
-      .sort(f === 'cert' ? (a, b) => { const x = faseCert(a.scadenzaCert).giorni, y = faseCert(b.scadenzaCert).giorni; return (x === null ? -1e6 : x) - (y === null ? -1e6 : y) || a.nominativo.localeCompare(b.nominativo, 'it'); } : (a, b) => a.nominativo.localeCompare(b.nominativo, 'it'));
+      .sort(f === 'cert' ? (a, b) => { const x = faseCert(a.scadenzaCert, a.id).giorni, y = faseCert(b.scadenzaCert, b.id).giorni; return (x === null ? -1e6 : x) - (y === null ? -1e6 : y) || a.nominativo.localeCompare(b.nominativo, 'it'); } : (a, b) => a.nominativo.localeCompare(b.nominativo, 'it'));
     let h = '<div class="stack"><div class="row" style="align-items:end"><label class="field" style="flex:3 1 220px"><span>Cerca</span><input class="in" id="cerca-soci" type="search" value="' + esc(S.qSoci) + '" placeholder="Nome o cognome"></label>' +
       '<label class="field" style="flex:1 1 180px"><span>Mostra</span><select class="in" id="soci-filtro">' + [['', 'Tutti'], ['attivi', 'Attivi'], ['cert', 'Certificati da guardare'], ['nonattivi', 'Non attivi'], ['senza', 'Senza pagamenti nel ' + S.es]].map(([k, l]) => '<option value="' + k + '"' + (k === f ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></label>' +
       '<div style="flex:0 0 auto"><button class="btn primary" data-act="nuovo-socio">+ Nuovo socio</button></div></div>';
@@ -1164,7 +1171,7 @@
     const d = S.dialog;
     const so = d.sid ? socio(d.sid) : null;
     const v = d.v || (d.v = so ? { nominativo: so.nominativo, cognome: so.cognome || '', nome: so.nome || '', telefono: so.telefono || '', certificato: !!dataCert(so.scadenzaCert), scadenzaCert: dataCert(so.scadenzaCert), note: so.note || '', attivo: so.attivo !== false, corsi: {} } : { cognome: '', nome: '', telefono: '', certificato: false, scadenzaCert: '', note: '', attivo: true, corsi: {} });
-    const stv = faseCert(v.scadenzaCert);
+    const stv = faseCert(v.scadenzaCert, d.sid);
     let h = '<h3>' + (so ? esc(so.nominativo) : 'Nuovo socio') + '</h3>';
     if (so && !so.cognome) {
       h += '<label class="field"><span>Nominativo</span><input class="in" data-v="nominativo" value="' + esc(v.nominativo) + '"></label>';
