@@ -97,13 +97,6 @@
     if (t === 'P') return SP.passivo.map((g) => ({ ...g, sez: 'PASSIVITÀ' }));
     return [];
   }
-  function gruppoLabel(id) {
-    for (const t of ['C', 'R', 'A', 'P']) {
-      const g = gruppiPerTipo(t).find((x) => x.id === id);
-      if (g) return g.label;
-    }
-    return '';
-  }
 
   // Piano dei conti predefinito (nomi identici al Libro Giornale originale)
   const C = (n, g, rpc, l) => ({ n, t: 'C', g, rpc: rpc || '', ...(l ? { l } : {}) });
@@ -452,7 +445,7 @@
     const cassa = contoFin(s, 'cassa').n, banca = contoFin(s, 'banca').n;
     let sc = num(s.saldi.cassa), sb = num(s.saldi.banca);
     const rows = [];
-    let te = { ce: 0, cu: 0, be: 0, bu: 0 };
+    const te = { ce: 0, cu: 0, be: 0, bu: 0 };
     sortedOps.forEach((op) => {
       let nc = 0, nb = 0, tocca = false;
       op.righe.forEach((r) => {
@@ -602,7 +595,7 @@
       else if (c.t !== 'N' && !c.g) avvisi.push({ tipo: 'gruppo', conto: nome, msg: 'Il conto «' + nome + '» non è collegato a nessuna voce di bilancio.' });
     });
     if (rpc.proposte.length) avvisi.push({ tipo: 'rpc', msg: 'Rendiconto per Cassa: ' + (rpc.proposte.length === 1 ? '1 imputazione proposta da confermare' : rpc.proposte.length + ' imputazioni proposte da confermare') + ' (voci di entrata o di uscita senza una regola).' });
-    let sbil = [];
+    const sbil = [];
     sorted.forEach((op) => { const t = totaliOp(op); if (Math.abs(t.diff) > 0.004) sbil.push(op); });
     if (sbil.length) avvisi.push({ tipo: 'sbilancio', msg: sbil.length + ' operazion' + (sbil.length > 1 ? 'i non quadrano' : 'e non quadra') + ' (Dare ≠ Avere): n. ' + sbil.map((o) => o._n).join(', ') });
     let td = 0, ta = 0;
@@ -764,6 +757,15 @@
     if (!righe.length) return { righe: [], descCassa: '', totale: 0, netto: 0, comm: 0 };
     // come nel Libro Giornale: prima tutte le quote associative, poi le quote di partecipazione
     righe.sort((a, b) => (a.conto === 'Quote sociali' ? 0 : 1) - (b.conto === 'Quote sociali' ? 0 : 1));
+    const { netto, comm } = chiudiIncasso(righe, tot, f, s);
+    const parti = [];
+    if (anyAssoc) parti.push('Quota assoc.');
+    if (anyPart) parti.push((anyCorsi ? 'Quota part. corsi' : 'Quota part. att. sport.') + ' - ' + Array.from(periodi).join(', '));
+    const descCassa = parti.join(' + ') + ' ' + joinSoci(nomi);
+    return { righe, descCassa, totale: tot, netto, comm };
+  }
+  // chiusura di un incasso: la commissione SumUp (se c'è) e il versamento del netto in cassa o in banca → { netto, comm }
+  function chiudiIncasso(righe, tot, f, s) {
     const fin = f.mezzo === 'contanti' ? 'cassa' : 'banca';
     let comm = 0;
     if (f.mezzo === 'sumup') {
@@ -772,11 +774,7 @@
     }
     const netto = r2(tot - comm);
     righe.push({ desc: versamento(fin, s), dare: netto, avere: null, conto: contoFin(s, fin).n, ric: null });
-    const parti = [];
-    if (anyAssoc) parti.push('Quota assoc.');
-    if (anyPart) parti.push((anyCorsi ? 'Quota part. corsi' : 'Quota part. att. sport.') + ' - ' + Array.from(periodi).join(', '));
-    const descCassa = parti.join(' + ') + ' ' + joinSoci(nomi);
-    return { righe, descCassa, totale: tot, netto, comm };
+    return { netto, comm };
   }
   // form: {data, mezzo:'contanti'|'bonifico'|'banca', voci:[{desc, conto, importo}], commissione, conComm}
   function scritturaSpesa(f, s) {
@@ -810,13 +808,7 @@
     });
     tot = r2(tot);
     if (!righe.length) return { righe: [], descCassa: '', totale: 0 };
-    const fin = f.mezzo === 'contanti' ? 'cassa' : 'banca';
-    let comm = 0;
-    if (f.mezzo === 'sumup') {
-      comm = isNum(f.commissione) ? r2(f.commissione) : commissione(tot, s.par.sumup);
-      if (comm > 0) righe.push({ desc: 'Spese transazione pagamento elettronico SumUp', dare: comm, avere: null, conto: 'Spese bancarie', ric: null });
-    }
-    righe.push({ desc: versamento(fin, s), dare: r2(tot - comm), avere: null, conto: contoFin(s, fin).n, ric: null });
+    const { comm } = chiudiIncasso(righe, tot, f, s);
     const descs = (f.voci || []).map((v) => clean(v.desc)).filter(Boolean);
     return { righe, descCassa: descs.join(' + '), totale: tot, comm };
   }
@@ -2389,7 +2381,7 @@
     }
     // stesso numero due volte: la seconda prende un id distinto
     const ids = new Set();
-    out.forEach((e, i) => { const a = avvisi.find((y) => y.id === e.id && !y.fatto); let id = e.id, k = 2; while (ids.has(id)) id = e.id + '-' + k++; if (a) { a.id = id; a.fatto = true; } e.id = id; ids.add(id); });
+    out.forEach((e) => { const a = avvisi.find((y) => y.id === e.id && !y.fatto); let id = e.id, k = 2; while (ids.has(id)) id = e.id + '-' + k++; if (a) { a.id = id; a.fatto = true; } e.id = id; ids.add(id); });
     avvisi.forEach((a) => { delete a.fatto; });
     // numeri ripetuti: regola del bis (nBisAuto: aggiunta decisa dal programma, non scritta nel file)
     const perId = new Map(out.map((e) => [e.id, e]));
@@ -3353,7 +3345,6 @@
     });
     return { lordo, lordoQuote, parti, dettagli };
   }
-  const parteBasketOp = (op, s, cr, opz) => parteSettoreOp(op, s, cr, opz, 'basket');
   // dai pagamenti dell'app già in contabilità: per ogni operazione e socio, i corsi pagati, l'importo dei mesi
   // di basket (mesi) e l'importo pagato per il corso di Acqui Terme, iscrizione compresa (ac)
   function basketDaRegistro(A, s) {
@@ -4499,7 +4490,7 @@
     const tit = rows[h].map(txt).map((x, j) => (x + ' ' + txt((rows[h + 1] || [])[j])).trim());
     const col = (rx, escl) => tit.findIndex((x, j) => rx.test(x) && !(escl || []).includes(j));
     const cData = col(/^data/);
-    let cVal = col(/valuta/, [cData]);
+    const cVal = col(/valuta/, [cData]);
     const cDesc = col(/descri|dettaglio/);
     const cImp = col(/^(eur|euro|importo)\b|importo/);
     const cDare = col(/dare|addebit|uscit/);
@@ -5588,7 +5579,6 @@
   // ---- certificato medico: verde oltre 60 giorni, giallo sopra i 30 e fino a 60, arancione da 30 giorni in giù
   // (come i due avvisi), rosso se scaduto o mancante. Chi non ha la data di scadenza non ha consegnato il certificato.
   const CERT_GIALLO = 60, CERT_ARANCIO = 30;
-  const CERT_FASI = ['verde', 'giallo', 'arancione', 'scaduto', 'mancante'];
   const CERT_ARGB = { verde: 'FF5DB075', giallo: 'FFFFE14D', arancione: 'FFF7A346', scaduto: 'FFE0574A', mancante: 'FFE0574A' };
   // giorno di calendario a Roma di un istante (le date del Foglio Google arrivano come mezzanotte italiana in UTC)
   function dataRoma(d) {
@@ -5666,16 +5656,16 @@
   }
 
   const Core = {
-    CERT_GIALLO, CERT_ARANCIO, CERT_FASI, dataCert, statoCert, unisciCert, testoMsgCert, CERT_AVVISI, AVVISO_PRIMO, AVVISO_SECONDO, avvisoCert, CERT_ETA_MIN, fineEsenzioneCert,
+    CERT_GIALLO, CERT_ARANCIO, dataCert, statoCert, unisciCert, testoMsgCert, CERT_AVVISI, AVVISO_PRIMO, AVVISO_SECONDO, avvisoCert, CERT_ETA_MIN, fineEsenzioneCert,
     r2, num, isNum, clean, fmt, parseImporto, fmtData, oggiISO, addMonths, fineMese, ymLabel, meseNome,
-    RE, SP, TIPI, RPC_ROWS, RPC_CODES, CONTI_DEFAULT, rpcSide, rpcSection, gruppiPerTipo, gruppoLabel,
+    RE, SP, TIPI, RPC_ROWS, RPC_CODES, CONTI_DEFAULT, rpcSide, rpcSection, gruppiPerTipo,
     nuoveImpostazioni, mesiEsercizio, chiaveMese, contoMap, contoFin, etichetta,
     ordina, numera, totaliOp, saldiConti, valoreConto, registroCassa, descCassaAuto,
     rendicontoEconomico, statoPatrimoniale, rendicontoCassa, calcola, imputazioniCassa, voceCassaConto, chiaveRigaRpc, RPC_DEFINITE, RPC_RIGHE, RPC_FUORI,
     parsePeriodo, formatPeriodo, situazioneSoci, statoSocio, chiaveSocio,
     commissione, scritturaQuote, scritturaSpesa, scritturaIncasso, scritturaGiroconto, prossimaRicevuta, leggiNumeroRic, testoRic, testoRicRiga, rigaConRic, storicoVoci,
     numeroInLettere, normalizzaTelefono, enteDefault, etichettaRicevuta, trovaAnagrafica, ricevutaDaOperazione, ricevutaSVG, importaAnagrafica, unisciAnagrafica, BASKET_LETTERE, BASKET_CORSI, BASKET_NOMI, datiDaCF, cfValido, leggiNascita, eta, idLibro, importaLibro, situazioneLibro, nomeContabile, libroValori, libroWorkbook, larghezzeColonne, reportSVG, registroWorkbook, situazioneSociWorkbook, anagraficaWorkbook, ricevuteWorkbook, FOGLI_BILANCIO, ENTI, enteCorso, entiDaCorsi, corsiSocio, disciplinaDaCorsi, corsiLibro, corsiAutomatici, basketDaCorsi, stessiCorsi, togliNumeriLibro, AGGIUNTE_LIBRO, leggiNumeroLibro, haNumeroLibro, testoNumeroLibro, ordineNumeroLibro, bisLibro, esBreve,
-    mesiForzatiOp, sociOperazione, REG_MEZZI, ultimaRicevuta, haRicevuta, serveRicevuta, ordineCronologico, firmaPagamenti, differenzeFirma, pianoModificheApp, cassaBasket, basketDaRegistro, cassaSettore, parteSettoreOp, doppioniOps, doppioniDi, testoDoppio, isAcqui, SETTORI, CENTRI, RIGHE_CENTRI, CRITERI_CENTRI, centriOp, datiCentri, sommaCentri, valoriCentri, prospettoCentri, righeCentriVuote, bilancioCentriWorkbook, fonteCentri, settoriCentri, allenatoriCentri, allenatoreIn, quoteAllenatore, ricaviNetti, ricaviNettiWorkbook, leggiCostiRicaviNetti, leggiRAS, confrontaRAS, rasWorkbook, ESITI_RAS, esclusiEsercizio, leggiEstratto, verificaBanca, verificaBancaWorkbook, ESITI_BANCA, dataEstratto, descBancaBreve, compattaEstratto, estrattoDaCompatto, incassiCorsi, costoCorsoMese, etichettaCorso, isBasket, parteBasketOp, cassaBasketWorkbook, leggiCassaBasket, abbinaCassaBasket, quoteDaVersare, copiaRegistro, letturaDaCopia, cruscotto, cruscottoWorkbook, contantiDaConsegnare, dataConsegna, leggiRegistro, letturaDaArchivio, confrontaRegistro, registroSalvato, registroDaSalvare, grigio, nonIncassareSalvati, nonIncassareSocio, chiavePagamento, ordiniInserimento, normNome, parseNome, punteggioNome, proponiNome, mezzoScrittura,
+    mesiForzatiOp, sociOperazione, REG_MEZZI, ultimaRicevuta, haRicevuta, serveRicevuta, ordineCronologico, firmaPagamenti, differenzeFirma, pianoModificheApp, cassaBasket, basketDaRegistro, cassaSettore, parteSettoreOp, doppioniOps, doppioniDi, testoDoppio, isAcqui, SETTORI, CENTRI, RIGHE_CENTRI, CRITERI_CENTRI, centriOp, datiCentri, sommaCentri, valoriCentri, prospettoCentri, righeCentriVuote, bilancioCentriWorkbook, fonteCentri, settoriCentri, allenatoriCentri, allenatoreIn, quoteAllenatore, ricaviNetti, ricaviNettiWorkbook, leggiCostiRicaviNetti, leggiRAS, confrontaRAS, rasWorkbook, ESITI_RAS, esclusiEsercizio, leggiEstratto, verificaBanca, verificaBancaWorkbook, ESITI_BANCA, dataEstratto, descBancaBreve, compattaEstratto, estrattoDaCompatto, incassiCorsi, costoCorsoMese, etichettaCorso, isBasket, cassaBasketWorkbook, leggiCassaBasket, abbinaCassaBasket, quoteDaVersare, copiaRegistro, letturaDaCopia, cruscotto, cruscottoWorkbook, contantiDaConsegnare, dataConsegna, leggiRegistro, letturaDaArchivio, confrontaRegistro, registroSalvato, registroDaSalvare, grigio, nonIncassareSalvati, nonIncassareSocio, chiavePagamento, ordiniInserimento, normNome, parseNome, punteggioNome, proponiNome, mezzoScrittura,
     esportaWorkbook, importaWorkbook, nuovoEsercizio,
     nomiContabiliLibro, chiaveNomeCompleto, nomeAppCompleto, libroPerApp, collegamentiApp, nomiDaAllineare, unisciQuote, rinomineRegistro, maiuscola,
     registrazioniNomi, rinominaSocioOp, rinominaSocioImpostazioni

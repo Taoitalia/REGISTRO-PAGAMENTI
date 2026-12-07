@@ -236,16 +236,13 @@ textarea.in { height: 72px; padding: 10px 12px; resize: vertical; }
 .empty { padding: 28px 16px; text-align: center; color: var(--ink-2); }
 .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--rule-2); color: var(--ink-2); }
 .pill.warn { background: var(--amber-soft); color: var(--amber); }
-.pill.bad { background: var(--red-soft); color: var(--red); }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.chip { font-size: 12.5px; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
 /* ------------------------------------------------------------ incassa */
 .cerca { position: relative; }
 .sugg { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 10; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; box-shadow: var(--shadow); max-height: 320px; overflow: auto; }
 .sugg button { display: flex; width: 100%; text-align: left; gap: 10px; justify-content: space-between; align-items: center; padding: 11px 14px; border: 0; border-bottom: 1px solid var(--rule-2); background: none; cursor: pointer; }
-.sugg button:hover, .sugg button.hl { background: var(--accent-soft); }
+.sugg button:hover { background: var(--accent-soft); }
 .sugg small { color: var(--ink-3); }
 .socio-sel { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 8px; background: var(--accent-soft); }
 .socio-sel b { font-size: 17px; }

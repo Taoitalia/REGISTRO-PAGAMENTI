@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = '24e0be1b';
+  const VERSIONE_APP = 'e155f2bd';
   const KEY = 'registro-pagamenti:v1';
   // avvisi: avvisi WhatsApp dei certificati medici (script del Foglio Google dalla versione 4)
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti', 'avvisi'];
@@ -16,8 +16,8 @@
   const INIZIALI = ['G', 'F', 'M', 'A', 'M', 'G', 'L', 'A', 'S', 'O', 'N', 'D'];
 
   // ------------------------------------------------------------------ utilità
+  const Core = window.Core; // logica condivisa con il Bilancio (core.js, lo stesso file del programma)
   const $ = (s, el) => (el || document).querySelector(s);
-  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = (n) => String(n).padStart(2, '0');
   const oggi = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
@@ -145,8 +145,7 @@
   const inCoda = (t, id) => S.coda.some((x) => x.t === t && x.r.id === id);
   // telefono del socio: numero con il prefisso (italiano se manca) per scrivere su WhatsApp
   function numeroTel(t) {
-    const C = window.Core;
-    const n = C && C.normalizzaTelefono ? C.normalizzaTelefono(t, '39') : String(t || '').replace(/\D/g, '');
+    const n = Core.normalizzaTelefono(t, '39');
     return n && n.length >= 9 ? n : '';
   }
   const ICONA_MSG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.4 7.4L3 21l2.1-5.4A8.4 8.4 0 1 1 21 11.5z"/></svg>';
@@ -694,48 +693,31 @@
   }
 
   // ------------------------------------------------------------------ vista: soci
-  // ---- certificato medico, come nel Bilancio: verde oltre 60 giorni, giallo sopra i 30 e fino a 60, arancione da 30
-  // giorni in giù (come i due avvisi), rosso se scaduto o mancante. Senza data di scadenza il certificato non è consegnato: la spunta «certificato»
-  // segue la data.
-  const CERT_GIALLO = 60, CERT_ARANCIO = 30;
-  // scadenza in «AAAA-MM-GG» ('' se non c'è o non è una data); un istante del foglio vale il giorno a Roma
-  function dataCert(v) {
-    const s = String(v === null || v === undefined ? '' : v).trim();
-    let m, t = '';
-    if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s))) t = s;
-    else if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
-      const d = new Date(s);
-      try { t = isNaN(d) ? s.slice(0, 10) : new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) { t = s.slice(0, 10); }
-    } else if ((m = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})$/.exec(s))) t = (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + pad2(m[2]) + '-' + pad2(m[1]);
-    if (!t) return '';
-    const [y, mo, g] = t.split('-').map(Number);
-    const d = new Date(Date.UTC(y, mo - 1, g));
-    return y < 2000 || y > 2100 || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== g ? '' : t;
-  }
+  // ---- certificato medico: fasi e avvisi sono quelli del Bilancio (core.js è lo stesso file): verde oltre 60 giorni,
+  // giallo sopra i 30 e fino a 60, arancione da 30 in giù (come i due avvisi), rosso se scaduto o mancante. Senza data di
+  // scadenza il certificato non è consegnato: la spunta «certificato» segue la data. Una scadenza scritta come istante
+  // nel foglio vale il giorno a Roma.
+  const dataCert = (v) => Core.dataCert(v);
   // I minori fino a 6 anni non compiuti non hanno l'obbligo del certificato: grigio, nessun avviso. Le date di nascita
   // sono nel libro soci del Bilancio, che con la copia del cruscotto manda l'elenco: { id del socio: sesto compleanno }.
   const esenteFino = (sid) => { const m = S.cr && S.cr.certEsenti; const f = m && sid ? m[sid] : ''; return f && oggi() < f ? f : ''; };
   // → { fase, scad, giorni } (giorni alla scadenza: 0 il giorno stesso, negativi se scaduto); sid: il socio (per
   // sapere se ha meno di 6 anni)
   function faseCert(scad, sid) {
-    const d = dataCert(scad);
-    const g = d ? Math.round((Date.parse(d + 'T12:00:00Z') - Date.parse(oggi() + 'T12:00:00Z')) / 864e5) : null;
+    const st = Core.statoCert(scad, oggi());
     const fino = esenteFino(sid);
-    if (fino) return { fase: 'esente', scad: d, giorni: g, fino };
-    if (!d) return { fase: 'mancante', scad: '', giorni: null };
-    return { fase: g < 0 ? 'scaduto' : g <= CERT_ARANCIO ? 'arancione' : g <= CERT_GIALLO ? 'giallo' : 'verde', scad: d, giorni: g };
+    return fino ? { fase: 'esente', scad: st.scad, giorni: st.giorni, fino } : st;
   }
   const giorniTesto = (g) => Math.abs(g) + (Math.abs(g) === 1 ? ' giorno' : ' giorni');
-  // ---- avvisi, come nel Bilancio (giallo il primo, arancione il secondo): certificato in scadenza tra 60 e 30 giorni,
-  // entro 30 giorni, scaduto, mancante. Oltre i 60 giorni il certificato non è da guardare.
-  const AVVISO_PRIMO = 60, AVVISO_SECONDO = 30;
-  const avvisoCert = (st) => (st.fase === 'esente' ? '' : st.fase === 'mancante' || st.fase === 'scaduto' ? st.fase : st.giorni === null ? '' : st.giorni <= AVVISO_SECONDO ? 's30' : st.giorni <= AVVISO_PRIMO ? 's60' : '');
-  const NOME_AVVISO = { s60: 'in scadenza tra 60 e 30 giorni', s30: 'in scadenza entro 30 giorni' };
+  // ---- avvisi, come nel Bilancio (giallo il primo, arancione il secondo): certificato in scadenza tra 60 e 30 giorni
+  // (s60), entro 30 giorni (s30), scaduto, mancante. Oltre i 60 giorni il certificato non è da guardare.
+  const avvisoCert = (st) => Core.avvisoCert(st);
+  const AVVISO_NOME = { s60: 'In scadenza tra 60 e 30 giorni', s30: 'In scadenza entro 30 giorni', scaduto: 'Certificato scaduto', mancante: 'Certificato mancante' };
   function titoloCert(st) {
     if (st.fase === 'esente') return 'Certificato non obbligatorio sotto i 6 anni (fino al ' + fmtData(st.fino) + ')' + (st.scad ? '; scadenza scritta: ' + fmtData(st.scad) : '');
     if (st.fase === 'mancante') return 'Certificato medico non consegnato: manca la data di scadenza';
     if (st.fase === 'scaduto') return 'Certificato scaduto il ' + fmtData(st.scad) + ' (da ' + giorniTesto(st.giorni) + ')';
-    const a = NOME_AVVISO[avvisoCert(st)];
+    const a = (AVVISO_NOME[avvisoCert(st)] || '').toLowerCase();
     return 'Valido fino al ' + fmtData(st.scad) + (st.giorni === 0 ? ' (scade oggi)' : ' (scade tra ' + giorniTesto(st.giorni) + ')') + (a ? ': ' + a : '');
   }
   // nell'elenco dei soci: niente se mancano più di 60 giorni alla scadenza, altrimenti l'avviso con il colore della fase
@@ -773,8 +755,6 @@
   // predefiniti e quello per gli adulti. Ogni avviso parte una volta per ogni scadenza: quelli mandati vanno nella
   // tabella «avvisi» del Foglio Google (script dalla versione 4), che legge anche il Bilancio. Ai soci dei corsi di
   // Acqui Terme non si manda niente: li segue l'istruttore.
-  const AVVISO_NOME = { s60: 'In scadenza tra 60 e 30 giorni', s30: 'In scadenza entro 30 giorni', scaduto: 'Certificato scaduto', mancante: 'Certificato mancante' };
-  const isAcqui = (t) => /acqui/i.test(String(t || ''));
   const infoCert = (sid) => (S.cr && S.cr.certSoci && S.cr.certSoci[sid]) || null;
   const idAvviso = (sid, a, scad) => 'cert-' + sid + '-' + a + '-' + (scad || 'nessuna');
   const avvisiAttivi = () => collegato() && Number(S.versioneFoglio) >= 4;
@@ -784,7 +764,7 @@
     const isc = vivi('iscrizioni').filter((x) => x.socio === sid && corso(x.corso));
     if (!isc.length) return false;
     const ult = isc.reduce((m, x) => (String(x.esercizio || '') > m ? String(x.esercizio || '') : m), '');
-    return isc.some((x) => String(x.esercizio || '') === ult && (isAcqui(corso(x.corso).nome) || isAcqui(corso(x.corso).titolo)));
+    return isc.some((x) => String(x.esercizio || '') === ult && (Core.isAcqui(corso(x.corso).nome) || Core.isAcqui(corso(x.corso).titolo)));
   }
   // avviso già mandato (dall'app o dal Bilancio) per questa scadenza; null se non c'è o se è stato annullato
   function avvisoFatto(sid, a, scad) {
@@ -796,15 +776,11 @@
   function nomeMsg(so) {
     const i = infoCert(so.id);
     if (i && i.n) return i.n;
-    const C = window.Core;
-    const n = String(so.nome || so.cognome || so.nominativo || '').trim();
-    return C && C.maiuscola ? C.maiuscola(n) : n;
+    return Core.maiuscola(String(so.nome || so.cognome || so.nominativo || '').trim());
   }
   function testoAvviso(r) {
-    const C = window.Core;
-    const def = C && C.enteDefault ? C.enteDefault().certMsg : {};
-    const mod = { ...def, ...((S.cr && S.cr.certMsg) || {}) }[r.a + '_' + r.chi] || '';
-    return C && C.testoMsgCert ? C.testoMsgCert(mod, { nome: r.nome, scad: r.st.scad, giorni: r.st.giorni, associazione: (S.cr && S.cr.certAssoc) || '' }) : mod;
+    const mod = { ...Core.enteDefault().certMsg, ...((S.cr && S.cr.certMsg) || {}) }[r.a + '_' + r.chi] || '';
+    return Core.testoMsgCert(mod, { nome: r.nome, scad: r.st.scad, giorni: r.st.giorni, associazione: (S.cr && S.cr.certAssoc) || '' });
   }
   function avvisiOra() {
     const out = { da: [], fatti: [], acqui: [] };
@@ -814,7 +790,7 @@
       const st = faseCert(so.scadenzaCert, so.id);
       const a = avvisoCert(st);
       if (!a) return;
-      const r = { so, st, a, chi: i && i.m ? 'minore' : 'adulto', etaNota: !!i, nome: nomeMsg(so), tel: numeroTel(so.telefono) };
+      const r = { so, st, a, chi: i && i.m ? 'minore' : 'adulto', etaNota: !!i && !i.nn, nome: nomeMsg(so), tel: numeroTel(so.telefono) };
       if (socioAcqui(so.id)) { out.acqui.push(r); return; }
       r.fatto = avvisoFatto(so.id, a, st.scad);
       (r.fatto ? out.fatti : out.da).push(r);
@@ -1571,10 +1547,9 @@
     const X = await caricaExcelJS();
     const wb = new X.Workbook();
     await wb.xlsx.load(await file.arrayBuffer());
-    const C = window.Core;
     const es = S.es;
     const s = { es, inizio: es.slice(0, 4) + '-09-01', fine: es.slice(5, 9) + '-08-31' };
-    const L = C.leggiRegistro(wb, s, oggi());
+    const L = Core.leggiRegistro(wb, s, oggi());
     if (!L.fogli.length) throw new Error('Nel file non trovo fogli con le colonne «Nominativo», «I» e i mesi.');
     const quote = {};
     L.fogli.forEach((f) => {
@@ -1586,9 +1561,8 @@
   }
   function anteprimaImport() {
     const { L } = S.imp;
-    const C = window.Core;
-    const persone = new Set(L.righe.map((r) => C.normNome(r.nomeReg)));
-    const ok = L.pagamenti.filter((p) => !p.problemi.length || (p.problemi.length === 1 && p.problemi[0] === 'colore' && false));
+    const persone = new Set(L.righe.map((r) => Core.normNome(r.nomeReg)));
+    const ok = L.pagamenti.filter((p) => !p.problemi.length);
     const scartati = L.pagamenti.filter((p) => p.problemi.length).concat(L.saltati.map((p) => ({ ...p, problemi: ['rosso'] })));
     const grigi = L.righe.reduce((x, r) => x + r.mesi.length + (r.assoc ? 1 : 0), 0);
     return { persone: persone.size, ok, scartati, grigi };
@@ -1606,14 +1580,13 @@
   }
   function importa() {
     const { L, quote, es } = S.imp;
-    const C = window.Core;
     const a = anteprimaImport();
     const ordine = new Map();
     // corsi
     const idCorso = {};
     L.fogli.forEach((f, i) => {
       const old = vivi('corsi').find((c) => norm(c.nome) === norm(f.nome));
-      const rec = scrivi('corsi', { ...(old || { id: 'c:' + C.normNome(f.nome), eliminato: false, attivo: true }), nome: f.nome, titolo: (old && old.titolo) || f.titolo || null, quota: num(quote[f.nome]), mesi: f.mesi, ordine: old ? old.ordine : i + 1 });
+      const rec = scrivi('corsi', { ...(old || { id: 'c:' + Core.normNome(f.nome), eliminato: false, attivo: true }), nome: f.nome, titolo: (old && old.titolo) || f.titolo || null, quota: num(quote[f.nome]), mesi: f.mesi, ordine: old ? old.ordine : i + 1 });
       idCorso[f.nome] = rec.id;
       ordine.set(f.nome, i);
     });
@@ -1621,28 +1594,28 @@
     const idSocio = {};
     const certi = {};
     L.righe.forEach((r) => {
-      const k = C.normNome(r.nomeReg);
+      const k = Core.normNome(r.nomeReg);
       if (!certi[k]) certi[k] = { cert: false, scad: null, nome: r.nomeReg };
       if (r.cert) certi[k].cert = true;
       if (r.scad && (!certi[k].scad || r.scad > certi[k].scad)) certi[k].scad = r.scad;
     });
     Object.keys(certi).forEach((k) => {
-      const old = vivi('soci').find((s) => C.normNome(s.nominativo) === k);
+      const old = vivi('soci').find((s) => Core.normNome(s.nominativo) === k);
       const x = certi[k];
       const rec = old ? scrivi('soci', { ...old, certificato: !!dataCert(old.scadenzaCert || x.scad), scadenzaCert: dataCert(old.scadenzaCert || x.scad) || null }) : scrivi('soci', { id: 's:' + k, nominativo: String(x.nome).trim().replace(/\s+/g, ' ').toUpperCase(), cognome: null, nome: null, telefono: null, certificato: !!dataCert(x.scad), scadenzaCert: dataCert(x.scad) || null, note: null, attivo: true, creato: adesso(), eliminato: false });
       idSocio[k] = rec.id;
     });
     // iscrizioni con i mesi grigi
     L.righe.forEach((r) => {
-      const sid = idSocio[C.normNome(r.nomeReg)], cid = idCorso[r.foglio];
+      const sid = idSocio[Core.normNome(r.nomeReg)], cid = idCorso[r.foglio];
       const old = Object.values(S.dati.iscrizioni).find((i) => i.socio === sid && i.corso === cid && i.esercizio === es);
       const nd = new Set((r.assoc ? ['I'] : []).concat(r.mesi));
       const imp = new Map(Object.entries(r.importiNd || {}));
-      scrivi('iscrizioni', { ...(old || { id: 'i:' + C.normNome(r.nomeReg) + '|' + r.foglio + '|' + es, quota: null, note: null }), esercizio: es, socio: sid, corso: cid, nonDovuti: testoNonDovuti(nd, imp), eliminato: false });
+      scrivi('iscrizioni', { ...(old || { id: 'i:' + Core.normNome(r.nomeReg) + '|' + r.foglio + '|' + es, quota: null, note: null }), esercizio: es, socio: sid, corso: cid, nonDovuti: testoNonDovuti(nd, imp), eliminato: false });
     });
     // pagamenti: id fissi, così importare di nuovo aggiorna invece di duplicare
     a.ok.forEach((p) => {
-      const k = C.normNome(p.nomeReg);
+      const k = Core.normNome(p.nomeReg);
       const sid = idSocio[k];
       if (!sid) return;
       const voce = p.voce === 'assoc' ? 'iscrizione' : 'mese';
@@ -1832,7 +1805,7 @@
           if (togli) { nd.delete(mese); imp.delete(mese); } else { nd.add(mese); if (v != null && v > 0) imp.set(mese, Math.round(v * 100) / 100); else imp.delete(mese); }
           scrivi('iscrizioni', { ...i, nonDovuti: testoNonDovuti(nd, imp) });
         }
-        S.dialog = null; fatto(); return;
+        S.dialog = null; fatto(); 
       }
     });
     document.addEventListener('input', (ev) => {
@@ -1846,7 +1819,7 @@
       if (t.dataset.numero && S.dialog && S.dialog.tipo === 'numeri') { S.dialog.v[t.dataset.numero] = t.value; return; }
       if (t.dataset.quotaIsc !== undefined && S.dialog) { (S.dialog.quote = S.dialog.quote || {})[t.dataset.quotaIsc] = t.value; return; }
       if (t.dataset.impQuota !== undefined && S.imp) { S.imp.quote[t.dataset.impQuota] = t.value; return; }
-      if (t.id === 'f-nota') { S.F.nota = t.value; return; }
+      if (t.id === 'f-nota') { S.F.nota = t.value; }
     });
     document.addEventListener('change', (ev) => {
       const t = ev.target;
