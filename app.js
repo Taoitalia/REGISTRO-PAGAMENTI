@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = '94531835';
+  const VERSIONE_APP = 'ed76b188';
   const KEY = 'registro-pagamenti:v1';
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti'];
   // «allenatore»: contanti incassati dall'allenatore e non ancora consegnati in cassa (in rosso finché non arrivano)
@@ -316,10 +316,10 @@
   }
   function viewMenu() {
     const sg = suggerimenti();
-    let h = '<div class="mm"><div class="mm-head"><img class="mm-logo" src="icone/icona-192.png" alt=""><div><h2>Menù principale</h2><p class="small muted">Registro pagamenti · anno sportivo ' + esc(S.es) + '</p></div></div><div class="mm-grid">';
+    let h = '<div class="mm"><div class="mm-head"><img class="mm-logo" src="icone/icona-192.png" alt=""><div><h2>Menù principale</h2><p class="small muted">Registro pagamenti · anno sportivo ' + esc(S.es) + '</p></div></div><div class="mm-grid princ">';
     SEZIONI.forEach((z) => {
       const x = sg[z.id];
-      h += '<a class="mm-b" href="#' + z.id + '" data-sez="' + z.id + '"><span class="mm-ic">' + ICONE[z.id] + '</span><span class="mm-x"><span class="mm-t">' + esc(z.titolo) + '</span><span class="mm-s">' + esc(z.desc) + '</span>' +
+      h += '<a class="mm-b" href="#' + z.id + '" data-sez="' + z.id + '"><span class="mm-ic">' + ICONE[z.id] + (x && x.avviso ? '<span class="mm-pallino" title="' + esc(x.t) + '"></span>' : '') + '</span><span class="mm-x"><span class="mm-t">' + esc(z.titolo) + '</span><span class="mm-s">' + esc(z.desc) + '</span>' +
         (x && x.t ? '<span class="mm-n' + (x.avviso ? ' avv' : '') + '">' + esc(x.t) + '</span>' : '') + '</span></a>';
     });
     return h + '</div></div>';
@@ -363,10 +363,11 @@
       '<div class="testa' + (S.view !== 'menu' ? ' con-nav' : '') + '"><header class="top"><h1><span class="t-lungo">Registro pagamenti</span><span class="t-corto">Pagamenti</span></h1>' +
       '<select id="es" aria-label="Anno sportivo">' + esercizi().map((e) => '<option value="' + esc(e) + '"' + (e === S.es ? ' selected' : '') + '>' + esc(TELEFONO.matches && S.view !== 'menu' ? annoBreve(e) : e) + '</option>').join('') + '</select>' +
       '<span id="sync">' + htmlSync() + '</span></header>' + htmlNav() + '</div>' +
-      '<main>' + ({ menu: viewMenu, incassa: viewIncassa, corsi: viewCorsi, corso: viewCorso, soci: viewSoci, ultimi: viewUltimi, cruscotto: viewCruscotto, altro: viewAltro }[S.view] || viewMenu)() + '</main>';
+      '<main class="v-' + S.view + '">' + ({ menu: viewMenu, incassa: viewIncassa, corsi: viewCorsi, corso: viewCorso, soci: viewSoci, ultimi: viewUltimi, cruscotto: viewCruscotto, altro: viewAltro }[S.view] || viewMenu)() + '</main>';
     renderDialog();
     if (att) { const n = document.getElementById(att); if (n && n.tagName === 'INPUT') { const v = n.value; n.focus(); try { n.setSelectionRange(v.length, v.length); } catch (e) { /* */ } } }
     if (S.view === 'corsi') adattaCorsi();
+    if (S.view === 'menu') adattaMenu();
     const fn = $('.foglio');
     if (fn && fPos && fPos.corso === S.corso) { fn.scrollTop = fPos.top; fn.scrollLeft = fPos.left; }
     allineaTestaTab();
@@ -439,7 +440,38 @@
     gr.classList.add('adatta', h >= 80 ? 'r-alta' : h >= 50 ? 'r-media' : 'r-bassa');
     if (gr.clientWidth / scelta.col < 140) gr.classList.add('stretti');
   }
-  window.addEventListener('resize', () => { if (S.view === 'corsi') adattaCorsi(); if (S.view === 'corso') allineaTestaTab(); posaTesta(); });
+  // ---- Menù principale a misura di schermo: i sei pulsanti stanno sempre nella videata. Colonne (2 in verticale,
+  // 3 in orizzontale o su schermi larghi) e altezza si calcolano dallo spazio libero; se il testo non ci sta si
+  // toglie un pezzo alla volta: prima la descrizione, poi si rimpicciolisce, infine resta solo il titolo (con un
+  // pallino arancione al posto dell'avviso).
+  const LIVELLI = ['l1', 'l2', 'l3'];
+  function adattaMenu() {
+    const gr = $('.mm-grid.princ');
+    if (!gr) return;
+    gr.classList.remove('adatta', 'vert', ...LIVELLI);
+    ['--col', '--riga', '--gap'].forEach((v) => gr.style.removeProperty(v));
+    const n = gr.children.length, W = gr.clientWidth;
+    if (!n || !W) return;
+    const top = gr.getBoundingClientRect().top + window.scrollY;
+    const H = Math.max(180, window.innerHeight - top - 14);
+    const gap = W >= 900 ? 16 : 10;
+    const col = W >= 900 || W / H > 1.25 ? 3 : W < 240 ? 1 : 2;
+    const righe = Math.ceil(n / col);
+    const riga = Math.max(56, Math.min(col === 1 ? 120 : col === 3 ? 190 : 220, Math.floor((H - gap * (righe - 1)) / righe)));
+    gr.style.setProperty('--col', String(col)); gr.style.setProperty('--riga', riga + 'px'); gr.style.setProperty('--gap', gap + 'px');
+    gr.classList.add('adatta');
+    if (W / col < 250 && riga >= 140) gr.classList.add('vert'); // pulsanti stretti e alti: simbolo sopra, testo sotto
+    const esce = (b) => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1;
+    const trabocca = () => [...gr.children].some(esce);
+    // prima per tutti i pulsanti insieme: senza descrizione, poi più piccoli
+    for (let i = 0; i < 2 && trabocca(); i++) gr.classList.add(LIVELLI[i]);
+    // poi solo dove serve: resta il titolo, con il pallino arancione al posto dell'avviso
+    [...gr.children].forEach((b) => { b.classList.remove('solo-titolo'); if (esce(b)) b.classList.add('solo-titolo'); });
+    if (trabocca()) gr.classList.add(LIVELLI[2]);
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (S.view === 'menu') adattaMenu(); });
+
+  window.addEventListener('resize', () => { if (S.view === 'menu') adattaMenu(); if (S.view === 'corsi') adattaCorsi(); if (S.view === 'corso') allineaTestaTab(); posaTesta(); });
 
 
   // ------------------------------------------------------------------ vista: incassa
