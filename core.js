@@ -1,3 +1,4 @@
+
 /* Bilancio ASD — logica contabile (senza interfaccia).
    Usato dalla pagina e dai test in Node. */
 (function (root) {
@@ -1108,7 +1109,7 @@
       const importiNd = {};
       String(i.nonDovuti || '').split(',').forEach((x) => { const t = x.trim(); const j = t.indexOf('='); if (j > 0 && isNum(t.slice(j + 1))) importiNd[t.slice(0, j)] = r2(Number(t.slice(j + 1))); });
       const so = soci.get(i.socio);
-      return { importiNd: Object.keys(importiNd).length ? importiNd : undefined, foglio: String(corsi.get(i.corso).nome), riga: k + 1, nomeReg: clean(so.nominativo), assoc: nd.includes('I'), mesi: nd.filter((x) => /^\d{4}-\d{2}$/.test(x)), cert: so.certificato === true || so.certificato === 'true' ? 'X' : '', scad: so.scadenzaCert || null, quota: i.quota !== null && i.quota !== '' && isNum(i.quota) ? Number(i.quota) : null };
+      return { importiNd: Object.keys(importiNd).length ? importiNd : undefined, foglio: String(corsi.get(i.corso).nome), riga: k + 1, nomeReg: clean(so.nominativo), idApp: so.id, assoc: nd.includes('I'), mesi: nd.filter((x) => /^\d{4}-\d{2}$/.test(x)), cert: dataCert(so.scadenzaCert) ? 'X' : '', scad: dataCert(so.scadenzaCert) || null, quota: i.quota !== null && i.quota !== '' && isNum(i.quota) ? Number(i.quota) : null };
     });
     const persone = new Map();
     const pagamenti = [];
@@ -1119,7 +1120,7 @@
       const importo = isNum(p.importo) ? r2(Number(p.importo)) : null;
       const it = {
         id: 'online:' + p.id, foglio: String(c.nome), riga: 0, cella: voce === 'assoc' ? 'iscrizione' : (p.mese ? meseNome(p.mese) : '?'),
-        nomeReg: clean(so.nominativo), nomeProposto: nomeProposto(so), voce, mese: voce === 'mese' ? p.mese : null,
+        nomeReg: clean(so.nominativo), nomeProposto: nomeProposto(so), idApp: so.id, voce, mese: voce === 'mese' ? p.mese : null,
         data: p.data || null, importo, testo: (p.data ? fmtData(p.data).slice(0, 5) : '') + (importo !== null ? ' ' + fmt(importo) : ''),
         colore: null, mezzo: REG_MEZZI[p.mezzo] ? p.mezzo : 'contanti', problemi: [], versamento: p.versamento || null, dispositivo: p.dispositivo || null, nota: p.nota || null
       };
@@ -1303,6 +1304,23 @@
       saltati: Array.from(new Set(saltati || [])).sort()
     };
   }
+  // soci dell'app rinominati dal programma: registro.rinomine = [{ da: nome di prima, a: nome nuovo }] (normalizzati).
+  // Abbinamenti, pagamenti segnati «già in contabilità» e scritture collegate usano come chiave il nome dell'app.
+  function rinomineRegistro(s, extra) {
+    const lista = ((s && s.registro && Array.isArray(s.registro.rinomine)) ? s.registro.rinomine : []).concat(Array.isArray(extra) ? extra : []);
+    const m = new Map();
+    lista.forEach((r) => { if (r && r.da && r.a && r.da !== r.a) m.set(normNome(r.da), normNome(r.a)); });
+    // senza giri: ci si ferma a un nome già visto
+    const attuale = (k) => { let x = k; const visti = new Set([k]); while (m.has(x) && !visti.has(m.get(x))) { x = m.get(x); visti.add(x); } return x; };
+    const traduci = (str) => {
+      if (!m.size || typeof str !== 'string') return null;
+      const i = str.indexOf('|');
+      const k = i < 0 ? str : str.slice(0, i);
+      const a = attuale(k);
+      return a === k ? null : a + (i < 0 ? '' : str.slice(i));
+    };
+    return { attuale, traduci };
+  }
   // chiave stabile di un pagamento del registro (non dipende dalla riga, che può cambiare)
   const chiaveBase = (p) => normNome(p.nomeReg) + '|' + (p.voce === 'assoc' ? 'assoc' : p.mese) + '|' + p.foglio;
   // comprende anche il contenuto della cella: se nel registro si scrive un'altra data il pagamento torna a essere proposto
@@ -1313,7 +1331,17 @@
     const alias = { ...salvato.alias, ...(o.alias || {}) };
     const par = s.par || {};
     const { soci, refs } = indiceQuote(sortedOps, s);
-    const sociList = Array.from(soci.values());
+    const sociList = Array.from(new Set(soci.values()));
+    // soci dell'app rinominati dal programma (nome allineato al libro soci): le chiavi salvate col nome di prima valgono ancora
+    const rin = rinomineRegistro(s, o.rinomine);
+    Object.keys(alias).forEach((k) => { const a = rin.attuale(k); if (a !== k && !(a in alias)) alias[a] = alias[k]; });
+    Array.from(refs.keys()).forEach((r) => { const t = rin.traduci(r); if (t && !refs.has(t)) refs.set(t, refs.get(r)); });
+    // libro soci: o.libro = [{ id, appId, nome (principale), nomi (tutti i nomi nel Libro Giornale) }]
+    const libro = (Array.isArray(o.libro) ? o.libro : []).filter((L) => L && L.id && L.nome);
+    const perApp = new Map(libro.filter((L) => L.appId).map((L) => [L.appId, L]));
+    const libroDi = new Map();
+    libro.forEach((L) => [L.nome].concat(L.nomi || []).forEach((n) => { const k = chiaveSocio(n); if (!libroDi.has(k)) libroDi.set(k, L); }));
+    const nomeScritto = new Map(libro.map((L) => [L.id, [L.nome].concat(L.nomi || []).find((n) => soci.has(chiaveSocio(n))) || null]));
 
     // 1. persone del registro e loro nome in contabilità
     const persone = new Map();
@@ -1323,6 +1351,7 @@
       if (!persone.has(k)) persone.set(k, { key: k, nomeReg: p.nomeReg, fogli: new Set(), pagamenti: [] });
       const x = persone.get(k);
       if (p.nomeProposto && !x.nomeProposto) x.nomeProposto = p.nomeProposto; // dall'app: cognome e nome separati
+      if (p.idApp && !x.idApp) x.idApp = p.idApp;
       x.fogli.add(p.foglio); x.pagamenti.push(p);
     });
     const usati = new Set(soci.keys());
@@ -1343,8 +1372,41 @@
         else if (x.nomeProposto) { x.nome = x.nomeProposto; x.stato = soci.has(chiaveSocio(x.nome)) ? 'probabile' : 'nuovo'; }
         else { const pr = proponiNome(x.nomeReg, usati); x.nome = pr.nome; x.stato = pr.incompleto ? 'incompleto' : 'nuovo'; }
       }
+      // socio dell'app collegato al libro soci: il nome in contabilità è quello del libro. Il nome trovato prima
+      // (abbinamento salvato o lo stesso nome) è della stessa persona: le sue quote si leggono insieme a quelle del libro
+      const L = x.idApp ? perApp.get(x.idApp) : null;
+      if (L) {
+        const k0 = x.nome ? chiaveSocio(x.nome) : null;
+        if (k0 && soci.has(k0) && !libroDi.has(k0)) {
+          x.nomeUnito = x.nome;
+          if (x.daAlias || x.stato === 'trovato') x.nomeDaLibro = x.nome; // da aggiungere agli altri nomi del socio nel libro
+          if (!nomeScritto.get(L.id)) nomeScritto.set(L.id, x.nome);
+        }
+        x.nome = clean(L.nome); x.stato = 'libro'; x.libroId = L.id; delete x.candidati; delete x.daAlias;
+      }
       if (x.nome) usati.add(chiaveSocio(x.nome));
     });
+    // nomi dello stesso socio del libro: le quote registrate con un nome o con l'altro valgono per lui;
+    // si scrive il primo già presente nel Libro Giornale (così il socio resta sotto un nome solo)
+    const gruppiL = new Map();
+    libro.forEach((L) => gruppiL.set(L.id, [nomeScritto.get(L.id) || L.nome, L.nome].concat(L.nomi || [])));
+    persone.forEach((x) => { if (x.nomeUnito && gruppiL.has(x.libroId)) gruppiL.get(x.libroId).push(x.nomeUnito); });
+    const gruppiNomi = Array.from(gruppiL.values()).map((g) => g.filter((n, i) => g.findIndex((z) => chiaveSocio(z) === chiaveSocio(n)) === i)).filter((g) => g.length > 1);
+    unisciQuote(soci, gruppiNomi);
+    const scrittoDi = (L) => clean(nomeScritto.get(L.id) || L.nome);
+    const principale = (nome) => { const so = nome ? soci.get(chiaveSocio(nome)) : null; return so && so.nomi ? so.nome : nome; };
+    persone.forEach((x) => {
+      if (x.libroId) { x.nome = scrittoDi(libro.find((L) => L.id === x.libroId)); return; }
+      if (!x.nome) return;
+      x.nome = principale(x.nome); // un altro nome dello stesso socio: si scrive il principale
+      // persona dell'app non ancora collegata al libro, con il nome in contabilità di un socio del libro
+      const L = x.idApp && (x.daAlias || x.stato === 'trovato') ? libroDi.get(chiaveSocio(x.nome)) : null;
+      if (L && !L.appId) x.libroDaApp = L.id;
+    });
+    // un socio del libro si collega a una sola persona dell'app
+    const perLibro = new Map();
+    persone.forEach((x) => { if (x.libroDaApp) perLibro.set(x.libroDaApp, (perLibro.get(x.libroDaApp) || 0) + 1); });
+    persone.forEach((x) => { if (x.libroDaApp && perLibro.get(x.libroDaApp) > 1) delete x.libroDaApp; });
 
     // 2. quota mensile di ciascun corso: la più frequente tra i soci del solo quel corso
     const quoteCorsi = {};
@@ -1368,6 +1430,8 @@
     // 3. ogni pagamento: già in contabilità, da registrare o da verificare
     const presenti = [], verificare = [], doppi = [], nuovi = [], saltatiDaTe = [];
     const daSaltare = new Set(salvato.saltati);
+    const saltatoOrig = new Map();
+    salvato.saltati.forEach((k) => { const t = rin.traduci(k); if (t && !daSaltare.has(t)) { daSaltare.add(t); saltatoOrig.set(t, k); } });
     const visti = new Map();
     const reclamate = new Set();
     // corsi di ciascuna persona (righe del registro, anche senza pagamenti)
@@ -1385,7 +1449,7 @@
     const differiti = new Map();
     const nonTrovato = (it, p, p0, pers) => {
       const kS = daSaltare.has(it.chiave) ? it.chiave : daSaltare.has(chiaveBase(p0)) ? chiaveBase(p0) : null;
-      if (kS) { it.chiaveSalvata = kS; saltatiDaTe.push(it); return; }
+      if (kS) { it.chiaveSalvata = saltatoOrig.get(kS) || kS; saltatiDaTe.push(it); return; }
       const motivi = p.problemi.filter((x) => !(x === 'colore' && it.mezzo));
       if (pers && pers.stato === 'ambiguo') motivi.push('ambiguo');
       if (pers && pers.stato === 'incompleto') motivi.push('incompleto');
@@ -1507,7 +1571,7 @@
       if (mezziReg.includes('paypal')) note.push('Pagato con PayPal: registrato sul conto banca.');
       if (g.daConsegnare) note.push('Contanti ancora presso l’allenatore: l’operazione resta evidenziata in rosso finché il denaro non è consegnato in cassa.');
       const totLinee = new Set(g.voci.map((it) => it.imp));
-      soci.forEach((so) => {
+      new Set(soci.values()).forEach((so) => {
         so.voci.forEach((v) => {
           if (v.data !== g.data || v.mezzo !== g.mezzo) return;
           const libere = v.voci.filter((vk) => !reclamate.has(v.op.id + '|' + so.key + '|' + vk));
@@ -1558,10 +1622,12 @@
     //    se è grigia in almeno una riga
     const ni = new Map();
     const altri = new Map(); // persone del registro senza pagamenti: contano solo se sono già in contabilità
-    const personaRiga = (nomeReg) => {
+    const personaRiga = (nomeReg, idApp) => {
       const k = normNome(nomeReg);
       if (persone.has(k)) return persone.get(k);
       if (!altri.has(k)) {
+        const L = idApp ? perApp.get(idApp) : null;
+        if (L) { altri.set(k, { key: k, nomeReg: clean(nomeReg), nome: scrittoDi(L), stato: 'libro', libroId: L.id }); return altri.get(k); }
         let nome = alias[k] ? clean(alias[k]) : '';
         if (!nome) {
           const R = parseNome(nomeReg);
@@ -1569,12 +1635,12 @@
           sociList.forEach((so) => { const sc = punteggioNome(R, so.parsed); if (sc > top) { top = sc; best = [so]; } else if (sc && sc === top) best.push(so); });
           if (best.length === 1 && top >= 90) nome = best[0].nome;
         }
-        altri.set(k, nome && soci.has(chiaveSocio(nome)) ? { key: k, nomeReg: clean(nomeReg), nome, stato: 'trovato' } : null);
+        altri.set(k, nome && soci.has(chiaveSocio(nome)) ? { key: k, nomeReg: clean(nomeReg), nome: principale(nome), stato: 'trovato' } : null);
       }
       return altri.get(k);
     };
     (lettura.righe || []).forEach((rg) => {
-      const x = personaRiga(rg.nomeReg);
+      const x = personaRiga(rg.nomeReg, rg.idApp);
       if (!x || !x.nome || x.stato === 'ambiguo' || x.stato === 'incompleto') return;
       const k = chiaveSocio(x.nome);
       if (!ni.has(k)) ni.set(k, { n: x.nome, m: null, i: false, f: null, nomeReg: new Set(), celle: [] });
@@ -1603,7 +1669,7 @@
     const cs = new Map();
     const aggiungiCorso = (rg, attuale) => {
       if (!rg.nomeReg || !rg.foglio) return;
-      const x = personaRiga(rg.nomeReg);
+      const x = personaRiga(rg.nomeReg, rg.idApp);
       if (!x || !x.nome || x.stato === 'ambiguo' || x.stato === 'incompleto') return;
       const k = chiaveSocio(x.nome);
       if (!cs.has(k)) cs.set(k, { n: x.nome, c: new Set(), i: new Set() });
@@ -1626,7 +1692,10 @@
     altri.forEach((x, k) => { if (x && x.nome) nomiReg[k] = x.nome; });
 
     return {
-      persone: Array.from(persone.values()), proposte, presenti, verificare, doppi, saltatiDaTe, quoteCorsi, nonIncassare, corsiSoci, nomiReg,
+      persone: Array.from(persone.values()), proposte, presenti, verificare, doppi, saltatiDaTe, quoteCorsi, nonIncassare, corsiSoci, nomiReg, gruppi: gruppiNomi,
+      // per il libro soci: nomi in contabilità usati per soci collegati (da aggiungere ai loro altri nomi) e soci dell'app da collegare
+      nomiDaLibro: Array.from(persone.values()).filter((x) => x.nomeDaLibro && x.libroId).map((x) => ({ id: x.libroId, nome: x.nomeDaLibro })),
+      appDaLibro: Array.from(persone.values()).filter((x) => x.libroDaApp).map((x) => ({ id: x.libroDaApp, appId: x.idApp, nomeApp: x.nomeReg })),
       soci: sociList.map((x) => x.nome).sort((a, b) => a.localeCompare(b, 'it'))
     };
   }
@@ -1682,7 +1751,7 @@
     const nuovo = alData.slice(0, k + 1).concat(unisci(alData.slice(k + 1), liberi.filter((x) => x.coda).map((x) => x.o)));
     // nuovi ord: chi è già in ordine (sottosequenza crescente più lunga) tiene il suo, gli altri vanno in mezzo
     const ords = nuovo.map((o) => num(o.ord));
-    const tails = [], prev = new Array(ords.length).fill(-1), idx = [];
+    const tails = [], prev = new Array(ords.length).fill(-1);
     ords.forEach((v, i) => {
       let lo = 0, hi = tails.length;
       while (lo < hi) { const m = (lo + hi) >> 1; if (ords[tails[m]] < v) lo = m + 1; else hi = m; }
@@ -1757,11 +1826,14 @@
     const motivoBlocco = (op) => (haRicevuta(op) ? 'ha la ricevuta' : op.aMano ? 'corretta a mano nel Bilancio' : (op.mesiForzati && op.mesiForzati.length) ? 'ha mesi segnati a mano' : U && num(op.ord) < num(U.op.ord) ? 'precede l’ultima ricevuta emessa (n. ' + (U.numero || U.ric) + ')' : null);
     const piano = { baseline: [], aggiorna: [], elimina: [], nuove: [], bloccate: [] };
     const cambiate = [];
+    // un socio rinominato nell'app (o dal programma) è lo stesso pagamento: il nome si confronta con quello di adesso
+    const rin = rinomineRegistro(s, o.rinomine);
+    const conNomeOra = (f) => (f || []).map((x) => ({ ...x, n: rin.attuale(normNome(x.n || '')) }));
     sortedOps.forEach((op) => {
       if (op.fonte !== 'registro' || !op.reg) return;
       const ora = firmaPagamenti(perOp.get(op.id) || [], lettura);
       if (!op.firmaApp) { if (ora.length) piano.baseline.push({ op, firma: ora }); return; }
-      if (firmaUguale(op.firmaApp, ora)) return;
+      if (firmaUguale(op.firmaApp, ora) || firmaUguale(conNomeOra(op.firmaApp), conNomeOra(ora))) return;
       const x = { op, prima: op.firmaApp, ora, diff: differenzeFirma(op.firmaApp, ora) };
       const mb = motivoBlocco(op);
       if (mb) piano.bloccate.push({ ...x, motivo: mb }); else cambiate.push(x);
@@ -1902,7 +1974,36 @@
     return c;
   }
   // dati dell'associazione e testi della ricevuta (dal foglio RICEVUTA della maschera Excel)
-  function enteDefault() { return {}; }
+  function enteDefault() {
+    return {
+      intestazione: ['Team Arti Orientali a.s.d.', 'Viale Brigata Ravenna, 8 - 15121 Alessandria (Al)', 'C.F. 96045160064', 'tel. 366/3587966', 'www.taoitalia.org', 'direzione@taoitalia.org'],
+      timbro: ['TEAM ARTI ORIENTALI A.S.D.', 'Viale Brigata Ravenna, 8 15121 Alessandria', 'C.F. 96045160064'],
+      citta: 'Alessandria',
+      causali: { assoc: 'QUOTA ASSOCIAZIONE {es}', part: "QUOTA PARTECIPAZIONE ATTIVITA' SPORTIVA", entrambe: 'QUOTA ASS. {es} + QUOTA PART. ATT. SPORT.' },
+      discipline: ['KUNG FU', 'PALLACANESTRO', 'TAI CHI CHUAN'],
+      piede: ['Esente da bollo art. 7 tabella allegato B - Dpr. 26/10/1972 e successive modifiche', 'Corrispettivo non soggetto ad IVA ex art. 4 del DPR IVA e non soggetto ad imposte', 'dirette ex art. 148 del TUIR.'],
+      formatoNumero: '{n}/{aa}',
+      prefisso: '39',
+      messaggio: 'Ricevuta n. {numero} - Team Arti Orientali a.s.d.',
+      // messaggi WhatsApp per il certificato medico: uno per avviso (in scadenza tra 60 e 30 giorni, entro 30 giorni,
+      // scaduto, mancante), per i minori (a chi ne fa le veci, con {nome}) e per gli adulti (del tu)
+      certMsg: {
+        mancante_minore: 'Le segnaliamo che, salvo nostro errore amministrativo, non abbiamo il certificato medico uso sportivo non agonistico di {nome}.\nPer partecipare alle nostre lezioni è necessario consegnarcelo il prima possibile ed entro il 31/01/2027.\nLe auguriamo un’ottima giornata',
+        mancante_adulto: 'Ti segnaliamo che, salvo nostro errore amministrativo, non abbiamo il tuo certificato medico uso sportivo non agonistico.\nPer partecipare alle nostre lezioni è necessario consegnarcelo il prima possibile ed entro il 31/01/2027.\nTi auguriamo un’ottima giornata',
+        scaduto_minore: 'Le segnaliamo che, salvo nostro errore amministrativo, il certificato medico uso sportivo non agonistico di {nome} risulta essere scaduto.\nPer partecipare alle nostre lezioni è necessario consegnarci un certificato in corso di validità il prima possibile ed entro il 31/01/2027.\nLe auguriamo un’ottima giornata',
+        scaduto_adulto: 'Ti segnaliamo che, salvo nostro errore amministrativo, il tuo certificato medico uso sportivo non agonistico risulta essere scaduto.\nPer partecipare alle nostre lezioni è necessario consegnarci un certificato in corso di validità il prima possibile ed entro il 31/01/2027.\nTi auguriamo un’ottima giornata',
+        s60_minore: 'Riteniamo farle cosa gradita segnalarle che il certificato medico uso sportivo non agonistico di {nome} scade il {scadenza}.\nVisti i tempi occorrenti per ottenere un nuovo certificato, le consigliamo di prenotare quanto prima la visita.\nLe auguriamo un’ottima giornata',
+        s60_adulto: 'Riteniamo farti cosa gradita segnalarti che il tuo certificato medico uso sportivo non agonistico scade il {scadenza}.\nVisti i tempi occorrenti per ottenere un nuovo certificato, ti consigliamo di prenotare quanto prima la visita.\nTi auguriamo un’ottima giornata',
+        s30_minore: 'Le segnaliamo che il certificato medico uso sportivo non agonistico di {nome} scade a breve, il {scadenza}.\nLa invitiamo a ottenere un nuovo certificato quanto prima per poter continuare a frequentare le nostre lezioni.\nLe auguriamo un’ottima giornata',
+        s30_adulto: 'Ti segnaliamo che il tuo certificato medico uso sportivo non agonistico scade a breve, il {scadenza}.\nTi invitiamo a ottenere un nuovo certificato quanto prima per poter continuare a frequentare le nostre lezioni.\nTi auguriamo un’ottima giornata'
+      },
+      logo: '', firma: '',
+      // correzione della posizione sulla carta (millimetri, percentuale) per le stampanti che non centrano il foglio A5
+      stampaDx: 0, stampaDy: 0, stampaScala: 100,
+      // formato carta impostato nella stampante: «A5» oppure «A4» (foglio A5 nel cassetto, stampante su A4)
+      stampaCarta: 'A5'
+    };
+  }
   const esBreve = (s) => s.es.replace(/^(\d{4})-\d{2}(\d{2})$/, '$1-$2'); // 2026-2027 -> 2026-27
   const etichettaRicevuta = (n, s, ente, bis) => String((ente && ente.formatoNumero) || '{n}/{aa}').replace('{n}', isNum(n) ? testoRic(n, bis) : n).replace('{aa}', s.inizio.slice(2, 4)).replace('{aaaa}', s.inizio.slice(0, 4));
   const fineMese = (ym) => { const [y, m] = ym.split('-').map(Number); return ym + '-' + pad2(new Date(Date.UTC(y, m, 0)).getUTCDate()); };
@@ -1976,7 +2077,6 @@
         (x2.bold ? ' font-weight="700"' : '') + (x2.anchor ? ' text-anchor="' + x2.anchor + '"' : '') + fit + '>' + xmlEsc(t) + '</text>';
     };
     const data = (iso) => (iso ? fmtData(iso) : '');
-    const B = { bold: true };
     let h = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 148" width="' + (o.width || '210mm') + '" height="' + (o.height || '148mm') + '">' +
       '<rect x="0" y="0" width="210" height="148" fill="#fff"/>';
     // posizioni (mm) misurate sulla stampa della maschera Excel su A5 orizzontale («MASCHERA RICEVUTA.xlsm»)
@@ -2100,7 +2200,9 @@
   // corsi trovati in automatico: dal registro pagamenti (quelli frequentati ora) o, senza, dalla lettera del
   // basket nel libro; segnati nel libro basket e kung fu insieme, ci sono tutti e due anche se il registro ne ha uno
   function corsiAutomatici(e, s, contabilita) {
-    const daRegistro = corsiSocio(s, contabilita, true);
+    // contabilita: il nome nel Libro Giornale o l'elenco dei nomi del socio (principale e altri)
+    const daRegistro = [];
+    [].concat(contabilita || []).forEach((n) => corsiSocio(s, n, true).forEach((c) => { if (!daRegistro.includes(c)) daRegistro.push(c); }));
     const corsi = daRegistro.length ? daRegistro.slice() : corsiLibro(e);
     if (e && e.basket && e.kungfu) {
       if (!corsi.some(isBasket)) corsi.push(e.basket);
@@ -2115,6 +2217,54 @@
     const basket = b.length ? (prima && b.includes(prima) ? prima : b[0]) : null;
     return { basket, kungfu: !!basket && (corsi || []).some((c) => !isBasket(c)) };
   }
+  // numero nel libro soci: intero, con un'eventuale aggiunta («bis», «ter»…) quando lo stesso numero è stato dato
+  // a più soci. Nella riga del libro: n (numero) e nBis (aggiunta, solo se c'è).
+  const AGGIUNTE_LIBRO = ['bis', 'ter', 'quater', 'quinquies', 'sexies', 'septies', 'octies', 'novies', 'decies'];
+  function leggiNumeroLibro(t) {
+    if (typeof t === 'number') return t >= 1 && Number.isInteger(t) ? { n: t, bis: null } : null;
+    const m = /^\s*(\d{1,6})\s*[-/.]?\s*([A-Za-z]+)?\s*$/.exec(String(t == null ? '' : t));
+    if (!m || Number(m[1]) < 1) return null;
+    const bis = m[2] ? m[2].toLowerCase() : null;
+    return bis && !AGGIUNTE_LIBRO.includes(bis) ? null : { n: Number(m[1]), bis };
+  }
+  const haNumeroLibro = (e) => !!e && e.n !== null && e.n !== undefined && e.n !== '' && isFinite(Number(e.n));
+  const bisLibroDi = (e) => (e && e.nBis && AGGIUNTE_LIBRO.includes(e.nBis) ? e.nBis : null);
+  const testoNumero = (n, bis) => String(n) + (bis ? ' ' + bis : '');
+  const testoNumeroLibro = (e) => (haNumeroLibro(e) ? testoNumero(Number(e.n), bisLibroDi(e)) : '');
+  // per l'ordine del libro: 45, 45 bis, 45 ter, 46… (null senza numero)
+  const ordineNumeroLibro = (e) => (haNumeroLibro(e) ? Number(e.n) + (bisLibroDi(e) ? (AGGIUNTE_LIBRO.indexOf(e.nBis) + 1) / 100 : 0) : null);
+  // regola del bis: se lo stesso numero (con la stessa aggiunta) è di più soci, tiene il numero chi è entrato prima
+  // nel libro (data della delibera di ammissione, poi data della scheda, poi ordine delle righe dell'Excel importato);
+  // gli altri prendono la prima aggiunta libera di quel numero: bis, poi ter… Chi ha già un'aggiunta sua la tiene.
+  // Dà le righe che cambiano: { id, n, da (aggiunta di prima o null), a (aggiunta nuova) }.
+  function bisLibro(libro) {
+    const gruppi = new Map();
+    // una riga per id (una riga ripetuta per errore nei dati non deve far girare la regola all'infinito)
+    const ids = new Set();
+    (libro || []).filter((r) => r && r.id && !r.inAttesa && haNumeroLibro(r) && !ids.has(r.id) && ids.add(r.id)).forEach((r) => {
+      const k = Number(r.n);
+      if (!gruppi.has(k)) gruppi.set(k, []);
+      gruppi.get(k).push(r);
+    });
+    const data = (x, y) => (x || '9999-99-99').localeCompare(y || '9999-99-99');
+    const out = [];
+    gruppi.forEach((g, n) => {
+      if (g.length < 2) return;
+      const usate = new Set(g.map((r) => bisLibroDi(r) || ''));
+      if (usate.size === g.length) return; // nessun numero doppio
+      const ord = g.slice().sort((a, b) => data(a.dataAmmissione, b.dataAmmissione) || data(a.dataScheda, b.dataScheda) || String(a.id).localeCompare(String(b.id), 'it', { numeric: true }));
+      const visti = new Set();
+      ord.forEach((r) => {
+        const k = bisLibroDi(r) || '';
+        if (!visti.has(k)) { visti.add(k); return; }
+        const a = AGGIUNTE_LIBRO.find((b) => !usate.has(b));
+        if (!a) return;
+        usate.add(a); visti.add(a);
+        out.push({ id: r.id, n, da: k || null, a });
+      });
+    });
+    return out;
+  }
   // numeri del libro soci: le righe indicate perdono il numero (tornano nuovi soci in attesa) e chi le seguiva
   // nell'ordine scala in avanti, prendendo i numeri liberati. Si usano gli stessi numeri di prima, dal primo
   // numero tolto in poi (restano anche eventuali buchi); gli ultimi restano liberi. Dà i numeri che cambiano.
@@ -2124,9 +2274,10 @@
     const inT = conN.filter((r) => T.has(r.id));
     if (!inT.length) return [];
     const m = Math.min(...inT.map((r) => Number(r.n)));
-    // i numeri scritti a mano restano dove sono: gli altri scalano saltandoli
-    const coda = conN.filter((r) => Number(r.n) >= m && !(r.nManuale && !T.has(r.id))).sort((a, b) => Number(a.n) - Number(b.n) || String(a.id).localeCompare(String(b.id)));
-    const posti = coda.map((r) => Number(r.n));
+    // i numeri scritti a mano e quelli con l'aggiunta (bis…) restano dove sono: gli altri scalano saltandoli
+    const coda = conN.filter((r) => Number(r.n) >= m && !((r.nManuale || bisLibroDi(r)) && !T.has(r.id))).sort((a, b) => Number(a.n) - Number(b.n) || String(a.id).localeCompare(String(b.id)));
+    // il numero di un bis tolto resta del socio che ha il numero semplice: non libera un posto
+    const posti = coda.filter((r) => !(T.has(r.id) && bisLibroDi(r))).map((r) => Number(r.n));
     const out = [];
     coda.filter((r) => !T.has(r.id)).forEach((r, i) => { if (Number(r.n) !== posti[i]) out.push({ id: r.id, da: Number(r.n), a: posti[i] }); });
     return out;
@@ -2206,45 +2357,264 @@
       const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
       return y + '-' + pad2(m[2]) + '-' + pad2(m[1]);
     };
-    const out = [], avvisi = [], visti = new Set();
+    const out = [], avvisi = [];
     for (let r = hr + 1; r <= ws.rowCount; r++) {
       const cognome = clean(String(valoreCella(ws.getCell(r, 2)) || ''));
       if (!cognome) continue;
       const nome = clean(String(valoreCella(ws.getCell(r, 3)) || ''));
       const nv = valoreCella(ws.getCell(r, 1));
-      const n = isNum(nv) ? Number(nv) : (/^\d+$/.test(clean(String(nv || ''))) ? Number(clean(String(nv))) : null);
+      const nl = leggiNumeroLibro(typeof nv === 'number' ? nv : clean(String(nv == null ? '' : nv)));
+      const n = nl ? nl.n : null;
       const nasc = leggiNascita(String(valoreCella(ws.getCell(r, 4)) || ''), oggi);
       const cf = clean(String(valoreCella(ws.getCell(r, 6)) || '')).toUpperCase().replace(/\s/g, '');
       const jv = valoreCella(ws.getCell(r, 10));
       const jd = dataCella(jv);
       const lettera = !jd && jv != null ? clean(String(jv)).toLowerCase() : '';
       const e = {
-        id: n !== null ? idLibro(n) : 'r' + r, n, cognome: cognome.toUpperCase(), nome: nome.toUpperCase(),
+        id: n !== null ? idLibro(n) : 'r' + r, n, ...(nl && nl.bis ? { nBis: nl.bis } : {}), cognome: cognome.toUpperCase(), nome: nome.toUpperCase(),
         luogoNascita: nasc.luogo || '', dataNascita: nasc.data, residenza: clean(String(valoreCella(ws.getCell(r, 5)) || '')), cf,
         dataScheda: dataCella(valoreCella(ws.getCell(r, 7))), dataAmmissione: dataCella(valoreCella(ws.getCell(r, 8))),
         ultimoPagamento: dataCella(valoreCella(ws.getCell(r, 9))), dataRecesso: jd,
         basket: lettera ? (BASKET_LETTERE[lettera] || null) : null, basketCodice: lettera || null
       };
       const nota = [];
-      if (n === null) nota.push('senza numero progressivo');
-      else if (visti.has(n)) nota.push('numero ' + n + ' ripetuto');
-      if (n !== null) visti.add(n);
+      if (n === null) nota.push(clean(String(nv == null ? '' : nv)) ? 'numero progressivo non leggibile («' + clean(String(nv)) + '»)' : 'senza numero progressivo');
       if (!nasc.data) nota.push('data di nascita non leggibile («' + clean(String(valoreCella(ws.getCell(r, 4)) || '')) + '»)');
       if (!cf) nota.push('senza codice fiscale');
       else if (!cfValido(cf)) nota.push('codice fiscale da controllare');
       if (lettera && !BASKET_LETTERE[lettera]) nota.push('lettera «' + lettera + '» nella colonna del recesso: corso da verificare');
       if (nasc.data && cf && datiDaCF(cf, oggi) && datiDaCF(cf, oggi).data !== nasc.data) nota.push('data di nascita diversa da quella del codice fiscale');
-      if (nota.length) { e.daVerificare = nota; avvisi.push({ id: e.id, n, nome: e.cognome + ' ' + e.nome, note: nota }); }
+      if (nota.length) { e.daVerificare = nota; avvisi.push({ id: e.id, n: testoNumeroLibro(e), nome: e.cognome + ' ' + e.nome, note: nota }); }
       out.push(e);
     }
     // stesso numero due volte: la seconda prende un id distinto
     const ids = new Set();
-    out.forEach((e) => { let id = e.id, k = 2; while (ids.has(id)) id = e.id + '-' + k++; e.id = id; ids.add(id); });
+    out.forEach((e, i) => { const a = avvisi.find((y) => y.id === e.id && !y.fatto); let id = e.id, k = 2; while (ids.has(id)) id = e.id + '-' + k++; if (a) { a.id = id; a.fatto = true; } e.id = id; ids.add(id); });
+    avvisi.forEach((a) => { delete a.fatto; });
+    // numeri ripetuti: regola del bis (nBisAuto: aggiunta decisa dal programma, non scritta nel file)
+    const perId = new Map(out.map((e) => [e.id, e]));
+    bisLibro(out).forEach((c) => {
+      const e = perId.get(c.id);
+      e.nBis = c.a; e.nBisAuto = true;
+      const nota = 'numero ' + testoNumero(c.n, c.da) + ' ripetuto: diventa ' + testoNumero(c.n, c.a);
+      // la riga va tra quelle da verificare (l'avviso e la riga hanno lo stesso elenco di note)
+      const a = avvisi.find((y) => y.id === e.id);
+      if (!Array.isArray(e.daVerificare)) e.daVerificare = a ? a.note : [];
+      e.daVerificare.push(nota);
+      if (a) { a.n = testoNumeroLibro(e); if (a.note !== e.daVerificare) a.note.push(nota); } else avvisi.push({ id: e.id, n: testoNumeroLibro(e), nome: e.cognome + ' ' + e.nome, note: e.daVerificare });
+    });
     return { soci: out, avvisi };
   }
 
   // collegamenti e situazione di ogni riga del libro nell'esercizio s
   // ctx: { soci: situazioneSoci(...), anag: anagrafica ricevute, oggi }
+  // nomi di un socio del libro nel Libro Giornale: il principale (contabilita) e gli altri (altriNomi), senza ripetizioni
+  function nomiContabiliLibro(e) {
+    const out = [];
+    [e && e.contabilita].concat(e && Array.isArray(e.altriNomi) ? e.altriNomi : []).forEach((n) => {
+      const c = clean(n || '');
+      if (c && !out.some((x) => chiaveSocio(x) === chiaveSocio(c))) out.push(c);
+    });
+    return out;
+  }
+  // ---- collegamento tra il libro soci e l'app «Registro pagamenti» (e.appId = id del socio nell'app)
+  // nome e cognome in qualunque ordine: «MARIO ROSSI» dell'app = «ROSSI» «MARIO» del libro
+  const chiaveNomeCompleto = (n) => normNome(n).replace(/\./g, ' ').split(' ').filter(Boolean).sort().join(' ');
+  const nomeAppCompleto = (so) => (so && clean(so.cognome || '') ? clean(so.cognome + ' ' + (so.nome || '')) : clean((so && so.nominativo) || ''));
+  const appVivo = (so) => !!(so && so.id && !(so.eliminato === true || so.eliminato === 'true'));
+  // la riga più recente di una persona: prima chi non ha la data di recesso, poi l'ammissione o la scheda più recente
+  const rigaRecente = (a, b) => (a.dataRecesso ? 1 : 0) - (b.dataRecesso ? 1 : 0) || (a.inAttesa ? 0 : 1) - (b.inAttesa ? 0 : 1) ||
+    String(b.dataAmmissione || b.dataScheda || '').localeCompare(String(a.dataAmmissione || a.dataScheda || ''));
+  // la stessa persona nel libro: righe con lo stesso codice fiscale (chi esce e rientra) o la riga stessa
+  function righePersona(libro, e) {
+    if (!e) return [];
+    return e.cf ? (libro || []).filter((x) => x && x.cf === e.cf) : [e];
+  }
+  // socio dell'app → riga del libro (la più recente della persona collegata)
+  function libroPerApp(libro) {
+    const m = new Map();
+    (libro || []).forEach((e) => {
+      if (!e || !e.appId) return;
+      const r = righePersona(libro, e).slice().sort(rigaRecente)[0] || e;
+      const prima = m.get(e.appId);
+      if (!prima || rigaRecente(r, prima) < 0) m.set(e.appId, r);
+    });
+    return m;
+  }
+  // collegamenti nuovi da proporre: stesso nome e cognome, un solo socio nell'app e una sola persona nel libro
+  // (righe con lo stesso codice fiscale contano come una), nessuno dei due già collegato. → [{ id, appId, nomeApp }]
+  function collegamentiApp(sociApp, libro) {
+    const righe = (libro || []).filter((e) => e && e.id);
+    const giaApp = new Set(righe.map((e) => e.appId).filter(Boolean));
+    const giaPersona = new Set();
+    righe.forEach((e) => { if (e.appId) righePersona(righe, e).forEach((x) => giaPersona.add(x.id)); });
+    const perNome = new Map();
+    righe.forEach((e) => { const k = chiaveNomeCompleto(e.cognome + ' ' + e.nome); if (!k) return; if (!perNome.has(k)) perNome.set(k, []); perNome.get(k).push(e); });
+    const appPerNome = new Map();
+    (sociApp || []).filter(appVivo).forEach((so) => { const k = chiaveNomeCompleto(nomeAppCompleto(so)); if (!k) return; if (!appPerNome.has(k)) appPerNome.set(k, []); appPerNome.get(k).push(so); });
+    const out = [];
+    appPerNome.forEach((ss, k) => {
+      if (ss.length !== 1 || giaApp.has(ss[0].id)) return;
+      const rr = perNome.get(k);
+      if (!rr || !rr.length) return;
+      // omonimi con codici fiscali diversi (o senza codice fiscale): non si sceglie
+      if (new Set(rr.map((e) => e.cf || 'id:' + e.id)).size > 1) return;
+      if (rr.some((e) => giaPersona.has(e.id))) return;
+      const e = rr.slice().sort(rigaRecente)[0];
+      out.push({ id: e.id, appId: ss[0].id, nomeApp: clean(ss[0].nominativo || nomeAppCompleto(ss[0])) });
+    });
+    return out;
+  }
+  // soci collegati che nell'app hanno un nome diverso da quello del libro: [{ id, appId, so, cognome, nome, nominativo, prima }]
+  // (il libro è quello giusto: nell'app si scrive cognome e nome del libro, il nominativo «NOME COGNOME» in maiuscolo)
+  function nomiDaAllineare(sociApp, libro) {
+    const app = new Map((sociApp || []).filter(appVivo).map((so) => [so.id, so]));
+    const out = [];
+    libroPerApp(libro).forEach((e, appId) => {
+      const so = app.get(appId);
+      if (!so || !clean(e.cognome || '') || !clean(e.nome || '')) return;
+      const cognome = maiuscola(clean(e.cognome)), nome = maiuscola(clean(e.nome));
+      const nominativo = clean(nome + ' ' + cognome).toUpperCase();
+      const stessoNome = chiaveNomeCompleto(nomeAppCompleto(so)) === chiaveNomeCompleto(nominativo) && normNome(so.nominativo) === normNome(nominativo);
+      const uguale = !!clean(so.cognome || '') && normNome(so.cognome) === normNome(cognome) && normNome(so.nome) === normNome(nome) && normNome(so.nominativo) === normNome(nominativo);
+      // soloFormato: stesso nome, ma nell'app (socio del vecchio registro) manca la divisione in cognome e nome
+      if (!uguale) out.push({ id: e.id, appId, so, cognome, nome, nominativo, prima: clean(so.nominativo || nomeAppCompleto(so)), soloFormato: stessoNome });
+    });
+    return out.sort((a, b) => a.nominativo.localeCompare(b.nominativo, 'it'));
+  }
+  // ---- un socio, un nome: le registrazioni scritte con un altro nome dello stesso socio si correggono
+  // nomi del socio usati nelle quote del Libro Giornale: [{ nome, ops: [op…] }] (le operazioni con almeno una sua quota
+  // o un mese segnato a mano a quel nome)
+  function registrazioniNomi(sortedOps, nomi) {
+    const per = new Map();
+    (nomi || []).forEach((n) => { const k = chiaveSocio(n); if (k && !per.has(k)) per.set(k, { nome: clean(n), ops: [] }); });
+    (sortedOps || []).forEach((op) => {
+      if (op.tipo === 'apertura') return;
+      const visti = new Set();
+      sociOperazione(op).concat(mesiForzatiOp(op).map((f) => f.socio)).forEach((n) => {
+        const k = chiaveSocio(n);
+        if (per.has(k) && !visti.has(k)) { visti.add(k); per.get(k).ops.push(op); }
+      });
+    });
+    return Array.from(per.values());
+  }
+  const RXD = [[new RegExp(RX_ASSOC.source, 'id'), 1], [new RegExp(RX_PART.source, 'id'), 2], [new RegExp(RX_PART_NOMESE.source, 'id'), 2]];
+  const escRe = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // descrizione di una quota con il nome nuovo (null: non è una quota di uno dei nomi vecchi); vecchi = Set di chiaveSocio
+  function rinominaDescQuota(desc, vecchi, nuovo) {
+    const d = clean(desc);
+    for (const [rx, g] of RXD) {
+      const m = rx.exec(d);
+      if (!m) continue;
+      if (!vecchi.has(chiaveSocio(m[g]))) return null;
+      return { desc: d.slice(0, m.indices[g][0]) + nuovo + d.slice(m.indices[g][1]), vecchio: m[g] };
+    }
+    return null;
+  }
+  // l'operazione con le quote dei nomi vecchi scritte con il nome nuovo (righe, descrizione di cassa «… socio Rossi M.»,
+  // mesi segnati a mano); null se non cambia niente
+  function rinominaSocioOp(op, vecchi, nuovo) {
+    const nome = clean(nuovo);
+    let cambiata = false;
+    const scritti = new Set();
+    const righe = (op.righe || []).map((r) => {
+      const x = rinominaDescQuota(r.desc, vecchi, nome);
+      if (!x || x.desc === r.desc) return r;
+      cambiata = true; scritti.add(x.vecchio);
+      return { ...r, desc: x.desc };
+    });
+    const out = { ...op, righe };
+    if (op.descCassa) {
+      let dc = op.descCassa;
+      Array.from(scritti).sort((a, b) => b.length - a.length).forEach((v) => { dc = dc.replace(new RegExp('(socio\\s+)' + escRe(v) + '(?=$|[\\s,;+)])', 'gi'), '$1' + nome); });
+      if (dc !== op.descCassa) { out.descCassa = dc; cambiata = true; }
+    }
+    if (Array.isArray(op.mesiForzati) && op.mesiForzati.some((f) => f && vecchi.has(chiaveSocio(f.socio)))) {
+      const lista = [];
+      op.mesiForzati.forEach((f) => {
+        const n = f && vecchi.has(chiaveSocio(f.socio)) ? nome : f && f.socio;
+        const y = lista.find((z) => chiaveSocio(z.socio) === chiaveSocio(n));
+        if (y) y.mesi = Array.from(new Set(y.mesi.concat(f.mesi || []))).sort(); else lista.push({ ...f, socio: n, mesi: (f.mesi || []).slice() });
+      });
+      out.mesiForzati = lista; cambiata = true;
+    }
+    return cambiata ? out : null;
+  }
+  // impostazioni dell'esercizio con i nomi vecchi del socio scritti con il nome nuovo: abbinamenti del registro, mesi
+  // da non incassare (dal registro e a mano), soci da escludere, corsi dei soci, copia del registro, cassa basket
+  // dall'app. null se non cambia niente.
+  function rinominaSocioImpostazioni(s, vecchi, nuovo) {
+    const nome = clean(nuovo), kN = chiaveSocio(nome);
+    const vec = (n) => !!n && vecchi.has(chiaveSocio(n)) && chiaveSocio(n) !== kN;
+    const ns = JSON.parse(JSON.stringify(s || {}));
+    let cambi = 0;
+    const reg = ns.registro;
+    // elenco di { n, … }: i nomi vecchi diventano il nuovo; se il nuovo c'era già, unisci(vecchia, già) li mette insieme
+    const lista = (arr, unisci) => {
+      if (!Array.isArray(arr) || !arr.some((y) => y && vec(y.n))) return arr;
+      cambi++;
+      const out = [];
+      arr.forEach((y) => {
+        if (!y || !vec(y.n)) { out.push(y); return; }
+        const gia = out.find((z) => z && chiaveSocio(z.n) === kN) || arr.find((z) => z && z !== y && chiaveSocio(z.n) === kN && !vec(z.n));
+        if (gia && unisci) { if (!out.includes(gia)) out.push(gia); unisci(y, gia); return; }
+        if (gia) return; // vale quello già scritto con il nome nuovo
+        out.push({ ...y, n: nome });
+      });
+      return out.filter((y, i) => out.indexOf(y) === i);
+    };
+    const uni = (a, b) => Array.from(new Set((a || []).concat(b || []))).sort();
+    if (reg) {
+      if (Array.isArray(reg.abbinamenti) && reg.abbinamenti.some((y) => y && vec(y.n))) { cambi++; reg.abbinamenti = reg.abbinamenti.map((y) => (y && vec(y.n) ? { ...y, n: nome } : y)); }
+      if (reg.nonIncassare && Array.isArray(reg.nonIncassare.soci)) reg.nonIncassare.soci = lista(reg.nonIncassare.soci, null);
+      if (Array.isArray(reg.nonIncassareManuale)) reg.nonIncassareManuale = lista(reg.nonIncassareManuale, (y, g) => { g.m = uni(g.m, y.m); });
+      if (Array.isArray(reg.esclusi) && reg.esclusi.some((y) => y && vec(y.n))) { cambi++; reg.esclusi = reg.esclusi.map((y) => (y && vec(y.n) ? { ...y, n: nome } : y)); }
+      if (reg.corsiSoci && Array.isArray(reg.corsiSoci.soci)) {
+        reg.corsiSoci.soci = lista(reg.corsiSoci.soci, (y, g) => { g.c = uni(g.c, y.c); if (y.i || g.i) g.i = uni(g.i || g.c, y.i || y.c); });
+        reg.corsiSoci.soci.sort((a, b) => String(a.n).localeCompare(String(b.n), 'it'));
+      }
+    }
+    if (ns.registroCopia && ns.registroCopia.nomi) {
+      Object.keys(ns.registroCopia.nomi).forEach((k) => { if (vec(ns.registroCopia.nomi[k])) { ns.registroCopia.nomi[k] = nome; cambi++; } });
+    }
+    if (ns.basketApp && ns.basketApp.ops) {
+      Object.keys(ns.basketApp.ops).forEach((id) => {
+        const o = ns.basketApp.ops[id];
+        Object.keys(o).forEach((k) => {
+          if (!vecchi.has(k) || k === kN) return;
+          const y = o[k], g = o[kN];
+          if (g) { g.mesi = r2(num(g.mesi) + num(y.mesi)); g.ac = r2(num(g.ac) + num(y.ac)); g.corsi = uni(g.corsi, y.corsi); g.mc = uni(g.mc, y.mc); } else o[kN] = y;
+          delete o[k]; cambi++;
+        });
+      });
+    }
+    return cambi ? ns : null;
+  }
+  // quote di più nomi dello stesso socio lette insieme: gruppi = [[principale, altro, …]] (gli altri puntano al principale)
+  function unisciQuote(soci, gruppi) {
+    const fatti = new Set();
+    const per = (a, b) => ((a.data || '') < (b.data || '') ? -1 : (a.data || '') > (b.data || '') ? 1 : num(a.op && a.op.ord) - num(b.op && b.op.ord));
+    (gruppi || []).forEach((g) => {
+      const nomi = [];
+      (g || []).forEach((n) => { const c = clean(n || ''); if (c && !nomi.some((x) => chiaveSocio(x) === chiaveSocio(c))) nomi.push(c); });
+      const ks = nomi.map(chiaveSocio).filter((k) => !fatti.has(k));
+      if (ks.length < 2 || ks[0] !== chiaveSocio(nomi[0])) return;
+      const esist = ks.map((k) => soci.get(k)).filter(Boolean);
+      if (!esist.length) return;
+      const base = { nome: nomi[0], key: ks[0], parsed: parseNome(nomi[0]), assoc: [], mesi: new Map(), voci: [], qm: null, tipo: null, nomi: nomi.filter((n) => ks.includes(chiaveSocio(n))) };
+      esist.forEach((so) => {
+        base.assoc.push(...so.assoc); base.voci.push(...so.voci);
+        so.mesi.forEach((arr, ym) => base.mesi.set(ym, (base.mesi.get(ym) || []).concat(arr)));
+        if (so.tipo && !base.tipo) base.tipo = so.tipo;
+      });
+      base.assoc.sort(per); base.voci.sort(per);
+      base.mesi.forEach((arr) => arr.sort(per));
+      const conQuota = base.voci.filter((v) => v.perMese);
+      if (conQuota.length) base.qm = conQuota[conQuota.length - 1].perMese;
+      ks.forEach((k) => { soci.set(k, base); fatti.add(k); });
+    });
+    return soci;
+  }
   function situazioneLibro(libro, s, ctx) {
     const c = ctx || {};
     const oggi = c.oggi || oggiISO();
@@ -2256,27 +2626,46 @@
     const escl = new Set(esclusiEsercizio(s).map((y) => y.id).filter(Boolean));
     // nome nel Libro Giornale: quello scelto a mano, altrimenti l'unico che corrisponde (prima i soci attivi)
     const presi = new Map();
-    lista.forEach((e) => { if (e.contabilita) presi.set(chiaveSocio(e.contabilita), e.id); });
-    const auto = new Map();
+    // i nomi di chi è uscito prima di quest'anno non tolgono il nome a un socio di adesso (lo stesso «Rossi M.» può
+    // essere oggi un'altra persona); altri nomi = con cui il socio compare nel Libro Giornale (scritti in un altro modo,
+    // o del genitore che paga)
+    const uscito = (e) => !!e.dataRecesso && !!s && !!s.inizio && e.dataRecesso < s.inizio;
+    lista.forEach((e) => { if (e.contabilita && !uscito(e)) presi.set(chiaveSocio(e.contabilita), e.id); });
+    lista.forEach((e) => { if (!uscito(e)) nomiContabiliLibro(e).forEach((n) => { if (!presi.has(chiaveSocio(n))) presi.set(chiaveSocio(n), e.id); }); });
+    const auto = new Map(), autoPunti = new Map();
     // nuovo socio in attesa: se nel Libro Giornale il nome scritto non c'è, si cerca il suo pagamento per nome
     const daCercare = (e) => !e.contabilita || (e.inAttesa && c.soci && !c.soci.has(chiaveSocio(e.contabilita)));
     const ordine = lista.slice().sort((a, b) => (a.dataRecesso ? 1 : 0) - (b.dataRecesso ? 1 : 0) || (a.inAttesa ? 1 : 0) - (b.inAttesa ? 1 : 0) || num(b.n) - num(a.n));
+    // un nome del Libro Giornale va in automatico a un socio solo se nessun altro socio (prima quelli senza recesso)
+    // gli corrisponde altrettanto bene: con due «Rossi M.» possibili si sceglie a mano, una volta, in «Nomi da abbinare»
+    const scelte = [];
     ordine.forEach((e) => {
       if (!daCercare(e)) return;
       const R = parseNome(e.nome + ' ' + e.cognome);
       let best = [], top = 0;
       parsedJ.forEach(({ x, p }) => { const sc = punteggioNome(R, p); if (sc > top) { top = sc; best = [x]; } else if (sc && sc === top) best.push(x); });
-      if (best.length === 1 && top >= 60) {
-        const k = chiaveSocio(best[0].nome);
-        if (!presi.has(k)) { presi.set(k, e.id); auto.set(e.id, best[0].nome); }
-      }
+      if (best.length === 1 && top >= 60) scelte.push({ e, nome: best[0].nome, k: chiaveSocio(best[0].nome), top });
+    });
+    const perNomeJ = new Map();
+    scelte.forEach((c) => { if (!perNomeJ.has(c.k)) perNomeJ.set(c.k, []); perNomeJ.get(c.k).push(c); });
+    scelte.forEach((c) => {
+      if (presi.has(c.k)) return;
+      const rivali = perNomeJ.get(c.k);
+      const attivi = rivali.filter((z) => !z.e.dataRecesso);
+      const gara = attivi.length ? attivi : rivali;
+      const max = Math.max(...gara.map((z) => z.top));
+      const primi = gara.filter((z) => z.top === max);
+      if (primi.length !== 1 || primi[0] !== c) return;
+      presi.set(c.k, c.e.id); auto.set(c.e.id, c.nome); autoPunti.set(c.e.id, c.top);
     });
     const perCF = new Map();
     lista.forEach((e) => { if (e.cf) { if (!perCF.has(e.cf)) perCF.set(e.cf, []); perCF.get(e.cf).push(e.id); } });
     return lista.map((e) => {
       const nominativo = clean(e.cognome + ' ' + e.nome);
       const contabilita = (daCercare(e) && auto.get(e.id)) || e.contabilita || null;
-      const so = contabilita && c.soci ? c.soci.get(chiaveSocio(contabilita)) : null;
+      // tutti i nomi del socio nel Libro Giornale: le quote si leggono insieme
+      const nomi = nomiContabiliLibro({ contabilita, altriNomi: [e.contabilita].concat(e.altriNomi || []) });
+      const soN = c.soci ? nomi.map((n) => c.soci.get(chiaveSocio(n))).filter(Boolean) : [];
       // anagrafica delle ricevute
       let a = e.anagId ? anag.find((x) => x.id === e.anagId) : null;
       const kn = normNome(nominativo);
@@ -2284,8 +2673,9 @@
       if (!a && contabilita) a = anag.find((x) => x.contabilita && chiaveSocio(x.contabilita) === chiaveSocio(contabilita)) || null;
       if (!a && e.cf) a = anag.find((x) => x.cf && x.cf === e.cf && !x.minore) || null;
       // iscrizione dell'anno
-      const assoc = so && so.assoc.length ? so.assoc[so.assoc.length - 1] : null;
-      const ni = contabilita ? nonIncassareSocio(s, contabilita) : null;
+      const assocTutte = soN.reduce((a, so) => a.concat(so.assoc), []).sort((a, b) => ((a.data || '') < (b.data || '') ? -1 : (a.data || '') > (b.data || '') ? 1 : 0));
+      const assoc = assocTutte.length ? assocTutte[assocTutte.length - 1] : null;
+      const ni = nomi.length ? (nomi.map((n) => nonIncassareSocio(s, n)).find((z) => z !== NI_VUOTO) || NI_VUOTO) : null;
       let iscr = 'da pagare', iscrData = null, iscrFonte = null;
       if (assoc) { iscr = 'pagata'; iscrData = assoc.data; iscrFonte = 'contabilità, op. n. ' + assoc.n; }
       else if (e.ultimoPagamento && e.ultimoPagamento >= s.inizio) { iscr = 'pagata'; iscrData = e.ultimoPagamento; iscrFonte = 'libro soci'; }
@@ -2300,7 +2690,7 @@
       const genitore = e.genitore && e.genitore.cognome ? e.genitore : (a && a.minore && a.pagatore && normNome(a.pagatore) !== kn ? { nominativo: a.pagatore, cf: a.cf } : null);
       const st = (e.stagioni && e.stagioni[s.es]) || {};
       // corsi: dal registro pagamenti e, per il basket, dalla lettera del libro; da lì gli enti
-      const corsi = corsiAutomatici(e, s, contabilita);
+      const corsi = corsiAutomatici(e, s, nomi);
       // corsi ed enti corretti a mano nella scheda per l'anno: valgono su quelli trovati
       const corsiAuto = corsi.slice();
       if (Array.isArray(st.corsi) && st.corsi.length) corsi.splice(0, corsi.length, ...st.corsi);
@@ -2317,6 +2707,7 @@
       if (st.piattaforma && !ENTI.some((en) => ('piatt_' + en) in st)) enti.forEach((en) => { piatt[en] = true; });
       return {
         e, id: e.id, nominativo, attivo, inAttesa: !!e.inAttesa, daEscludere: escl.has(e.id), contabilita, contabilitaAuto: !!contabilita && contabilita !== e.contabilita, anag: a,
+        nomi, autoPunti: autoPunti.get(e.id) || null, appId: e.appId || null,
         iscr, iscrData, iscrFonte, ultimo, aggiornaData: !!(assoc && e.ultimoPagamento !== assoc.data), // la data giusta è quella del Libro Giornale
         nascita, eta: nascita ? eta(nascita, oggi) : null, minore: minoreOggi, minoreIscr, genitore,
         mancaGenitore: attivo && minoreIscr && !(genitore && (genitore.cf || '').length === 16),
@@ -2330,6 +2721,21 @@
   function nomeContabile(cognome, nome) {
     const ini = clean(nome || '').split(' ').filter(Boolean).map((w) => normNome(w).charAt(0).toUpperCase() + '.').join('');
     return clean(maiuscola(clean(cognome || '')) + (ini ? ' ' + ini : ''));
+  }
+  // valori di una riga del libro soci, nell'ordine delle colonne dell'Excel (A–K come nel LIBRO_SOCI.xlsx originale,
+  // poi quelle del programma); le date sono oggetti Date (UTC). Li usano l'Excel e il PDF del libro soci (colonne A–J).
+  function libroValori(x) {
+    const e = x.e;
+    const d = (iso) => (iso ? toDate(iso) : null);
+    const lettera = {};
+    Object.keys(BASKET_LETTERE).forEach((k) => { lettera[BASKET_LETTERE[k]] = k; });
+    const bk = x.corsi.find((c) => lettera[c]);
+    return [bisLibroDi(e) ? testoNumeroLibro(e) : e.n, e.cognome, e.nome, [e.luogoNascita, e.dataNascita ? fmtData(e.dataNascita) : ''].filter(Boolean).join(' - '), e.residenza, e.cf,
+      d(e.dataScheda), d(e.dataAmmissione), d(x.ultimo), e.dataRecesso ? d(e.dataRecesso) : x.attivo ? (bk ? lettera[bk] : e.basketCodice || null) : null,
+      x.attivo ? (x.iscr === 'pagata' ? fmtData(x.iscrData) : x.iscr) : '',
+      x.corsi.length ? x.corsi.join(', ') : (e.basket || ''), x.attivo ? x.enti.join(' + ') : '',
+      ...['UISP', 'FIP'].flatMap((en) => [x.attivo && x.enti.includes(en) ? (x.tess[en] ? 'sì' : 'no') : '', x.attivo && x.enti.includes(en) ? (x.piatt[en] ? 'sì' : 'no') : '']),
+      x.minore ? 'sì' : '', x.genitore ? (x.genitore.nominativo || clean(x.genitore.cognome + ' ' + x.genitore.nome)) : '', x.genitore ? x.genitore.cf || '' : '', x.contabilita || ''];
   }
   // il libro soci in Excel: colonne A–K come nel LIBRO_SOCI.xlsx originale (stesse larghezze), a destra quelle del programma
   function libroWorkbook(ExcelJS, righe, s, titolo) {
@@ -2358,19 +2764,9 @@
     [1, 2, 3, 4, 5, 6, 11].concat(extra.map((x, i) => 12 + i)).forEach((c) => ws.mergeCellsWithoutStyle(2, c, 3, c));
     ws.mergeCellsWithoutStyle(2, 7, 2, 9);
     ws.getRow(3).height = 50.25;
-    const d = (iso) => (iso ? toDate(iso) : null);
-    const lettera = {};
-    Object.keys(BASKET_LETTERE).forEach((k) => { lettera[BASKET_LETTERE[k]] = k; });
     righe.forEach((x, k) => {
-      const e = x.e;
       const row = ws.getRow(k + 4);
-      const bk = x.corsi.find((c) => lettera[c]);
-      const v = [e.n, e.cognome, e.nome, [e.luogoNascita, e.dataNascita ? fmtData(e.dataNascita) : ''].filter(Boolean).join(' - '), e.residenza, e.cf,
-        d(e.dataScheda), d(e.dataAmmissione), d(x.ultimo), e.dataRecesso ? d(e.dataRecesso) : x.attivo ? (bk ? lettera[bk] : e.basketCodice || null) : null,
-        x.attivo ? (x.iscr === 'pagata' ? fmtData(x.iscrData) : x.iscr) : '',
-        x.corsi.length ? x.corsi.join(', ') : (e.basket || ''), x.attivo ? x.enti.join(' + ') : '',
-        ...['UISP', 'FIP'].flatMap((en) => [x.attivo && x.enti.includes(en) ? (x.tess[en] ? 'sì' : 'no') : '', x.attivo && x.enti.includes(en) ? (x.piatt[en] ? 'sì' : 'no') : '']),
-        x.minore ? 'sì' : '', x.genitore ? (x.genitore.nominativo || clean(x.genitore.cognome + ' ' + x.genitore.nome)) : '', x.genitore ? x.genitore.cf || '' : '', x.contabilita || ''];
+      const v = libroValori(x);
       for (let i = 0; i < nCol; i++) {
         const c = row.getCell(i + 1);
         const val = v[i];
@@ -2436,6 +2832,17 @@
     'reg:': [REG_STD]
   };
   const colN = (l) => l.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  // larghezze delle colonne di un foglio originale, da A a fino (per il PDF del libro soci)
+  function larghezzeColonne(chiave, fino) {
+    const L = LARGHEZZE[chiave] || ['', 9.109375];
+    const out = Array.from({ length: colN(fino) }, () => L[1] || 9.109375);
+    L[0].split(' ').filter(Boolean).forEach((p) => {
+      const [r, w] = p.split(':');
+      const [a, b] = r.split('-');
+      for (let c = colN(a); c <= colN(b || a); c++) if (c <= out.length) out[c - 1] = Number(w);
+    });
+    return out;
+  }
   function larghezze(ws, chiave) {
     const L = LARGHEZZE[chiave];
     if (!L) return;
@@ -2887,6 +3294,17 @@
       return { verso: entrata >= uscita ? 'e' : 'u', colonna, importo: v, fonte: 'manuale', dettagli: ['importo indicato a mano'] };
     }
     if (!(entrata > 0)) return null;
+    const { lordo, lordoQuote, dettagli } = quoteSettoreRighe(op, s, o, T.k);
+    if (!(lordo > 0.004) || !(lordoQuote > 0)) return null;
+    const importo = r2(Math.min(entrata, lordo * entrata / lordoQuote));
+    if (Math.abs(entrata - lordoQuote) > 0.004 && importo > 0) dettagli.push('al netto delle commissioni, in proporzione');
+    return { verso: 'e', colonna, importo, fonte: 'quote', dettagli };
+  }
+  // quote dei soci di un'operazione che spettano al settore, riga per riga (importo lordo):
+  // { lordoQuote: totale delle righe con il nome del socio, lordo: parte del settore, parti: Map(indice riga → parte), dettagli }
+  function quoteSettoreRighe(op, s, opz, k) {
+    const T = SETTORI[k] || SETTORI.basket;
+    const o = opz || {};
     const app = (o.mesi && o.mesi[op.id]) || null; // { chiave socio: { mesi: mesi di basket, ac: pagamenti di Acqui, corsi: [...] } }
     const corsiDi = (nome) => {
       const set = new Set(corsiSocio(s, nome));
@@ -2896,8 +3314,9 @@
     };
     let lordoQuote = 0, lordo = 0;
     const dettagli = [];
+    const parti = new Map();
     const resto = new Map(); // per socio: importo dei pagamenti del settore nell'app non ancora attribuito
-    (op.righe || []).forEach((r) => {
+    (op.righe || []).forEach((r, i) => {
       const d = clean(r.desc);
       const v = r2(num(r.avere) - num(r.dare));
       let nome = null, assoc = false;
@@ -2911,7 +3330,7 @@
       if (T.daApp && a && isNum(a.ac)) {
         if (!resto.has(ks)) resto.set(ks, r2(Number(a.ac)));
         const x = r2(Math.max(0, Math.min(v, resto.get(ks))));
-        if (x > 0) { lordo += x; resto.set(ks, r2(resto.get(ks) - x)); dettagli.push((assoc ? 'quota associativa ' : 'quota mensile ') + nome + (x < v - 0.004 ? ': € ' + fmt(x) : '') + ' (' + T.corsi + ' secondo l’app)'); }
+        if (x > 0) { lordo += x; parti.set(i, x); resto.set(ks, r2(resto.get(ks) - x)); dettagli.push((assoc ? 'quota associativa ' : 'quota mensile ') + nome + (x < v - 0.004 ? ': € ' + fmt(x) : '') + ' (' + T.corsi + ' secondo l’app)'); }
         return;
       }
       const corsi = corsiDi(nome);
@@ -2919,23 +3338,20 @@
       if (!b.length) return;
       if (assoc) {
         const quota = b.length === corsi.length ? 1 : 0.5;
-        lordo += v * quota;
+        lordo += v * quota; parti.set(i, v * quota);
         dettagli.push('quota associativa ' + nome + (quota < 1 ? ' al 50% (frequenta anche ' + corsi.filter((c) => !T.is(c)).join(', ') + ')' : ''));
         return;
       }
-      if (b.length === corsi.length) { lordo += v; dettagli.push('quota mensile ' + nome); return; }
+      if (b.length === corsi.length) { lordo += v; parti.set(i, v); dettagli.push('quota mensile ' + nome); return; }
       // anche altri corsi: la parte del basket è quella dei pagamenti dei corsi di basket nell'app
-      if (!T.daApp && a && a.mesi > 0) { const x = Math.min(v, a.mesi); lordo += x; dettagli.push('quota mensile ' + nome + ': € ' + fmt(x) + ' dei ' + T.corsi + ' secondo l’app'); return; }
+      if (!T.daApp && a && a.mesi > 0) { const x = Math.min(v, a.mesi); lordo += x; parti.set(i, x); dettagli.push('quota mensile ' + nome + ': € ' + fmt(x) + ' dei ' + T.corsi + ' secondo l’app'); return; }
       const tot = corsi.reduce((x, c) => x + quotaCorsoSalvata(s, c), 0);
       const qb = b.reduce((x, c) => x + quotaCorsoSalvata(s, c), 0);
       const parte = tot ? v * qb / tot : v;
-      lordo += parte;
+      lordo += parte; parti.set(i, parte);
       dettagli.push('quota mensile ' + nome + ': parte ' + (T.k === 'basket' ? 'del basket' : 'della ' + T.nome) + ' in proporzione alle quote dei corsi');
     });
-    if (!(lordo > 0.004) || !(lordoQuote > 0)) return null;
-    const importo = r2(Math.min(entrata, lordo * entrata / lordoQuote));
-    if (Math.abs(entrata - lordoQuote) > 0.004 && importo > 0) dettagli.push('al netto delle commissioni, in proporzione');
-    return { verso: 'e', colonna, importo, fonte: 'quote', dettagli };
+    return { lordo, lordoQuote, parti, dettagli };
   }
   const parteBasketOp = (op, s, cr, opz) => parteSettoreOp(op, s, cr, opz, 'basket');
   // dai pagamenti dell'app già in contabilità: per ogni operazione e socio, i corsi pagati, l'importo dei mesi
@@ -2983,6 +3399,684 @@
     return { settore: T.k, righe, ini, tot, saldoCassa: sc, saldoDiverse: sd, saldo, entrate, uscite: r2(tot.uc + tot.ud), perc, trattenuta, fondo: r2(saldo - trattenuta), presso, nPresso: righe.filter((x) => x.daConsegnare).length };
   }
   const cassaBasket = (s, K, opz) => cassaSettore(s, K, opz, 'basket');
+
+  // ---------------------------------------------------------------- operazioni forse registrate due volte
+  // Due operazioni sono «forse doppie» quando hanno gli stessi importi di costo e di ricavo (senza le commissioni, che
+  // cambiano tra cassa e banca, e senza guardare se il denaro è passato dalla cassa o dalla banca), descrizioni con gli
+  // stessi nomi (per esempio «Rossi M.» e «Rossi Mario») e:
+  //  - date vicine: fino a 10 giorni; fino a 3 se nessuna delle due descrizioni ha nomi; lo stesso giorno se ne ha solo una;
+  //  - oppure lo stesso mese scritto nelle due descrizioni («ottobre», «10/26» delle quote), entro tre mesi.
+  // Mesi diversi scritti nelle descrizioni (settembre e ottobre) vogliono dire pagamenti diversi.
+  // Restano fuori la scrittura di apertura e le operazioni di sole commissioni bancarie.
+  // op.nonDoppio = [id…]: coppie segnate a mano come «non è un doppione».
+  // (anche le abbreviazioni delle descrizioni delle quote: «Quota assoc.», «Quota part. att. sport.»)
+  const PAROLE_GENERICHE = new Set(('QUOTA QUOTE ASSOCIATIVA ASSOCIAZIONE ASSOC ASS PARTECIPAZIONE PARTECIP PART ATT ATTIVITA SPORT SPORTIVA SPORTIVE SPORTIVO SPORTIVI ' +
+    'CORSI CORSO SOCIO SOCI SOCIA COMPENSO COMPENSI ALLENATORE ALLENATORI ALLENATRICE ISTRUTTORE ISTRUTTORI ' +
+    'BONIFICO BONIF PAGAMENTO PAGAMENTI PAG INCASSO INCASSI INCASSATO VERSAMENTO VERSAMENTI VERSATO ACCREDITO ADDEBITO DISPOSIZIONE ' +
+    'SEPA SCT CRO TRN BENEFICIARIO ORDINANTE FAVORE TRAMITE SPESE SPESA COMMISSIONE COMMISSIONI COMM SUMUP POS PAYPAL ' +
+    'CONTANTI CONTANTE BANCA CASSA MESE MESI ANNO DI DEL DELLA DELLO DELL DEI DEGLI DELLE DA DAL DALLA DAI AL ALLA ALLO ALL AI AGLI ALLE ' +
+    'PER ED IL LO LA GLI LE UN UNA UNO CON SU IN NEL NELLA NEI NR NUM NUMERO RIC RICEVUTA RICEVUTE FATTURA FATT FT RIF').split(' '));
+  const MESI_BREVI = ['GEN', 'FEB', 'MAR', 'APR', 'MAG', 'GIU', 'LUG', 'AGO', 'SET', 'OTT', 'NOV', 'DIC'];
+  const paroleDoppio = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  // importi, nomi e mesi di un'operazione (null se non si confronta)
+  function profiloDoppio(op, cm) {
+    if (!op || !op.data || op.tipo === 'apertura' || !Array.isArray(op.righe)) return null;
+    let c = 0, r = 0, x = 0, comm = 0;
+    const fin = new Map();
+    op.righe.forEach((rg) => {
+      const k = cm.get(rg.conto);
+      const d = num(rg.dare) - num(rg.avere);
+      if (!d) return;
+      if (k && k.fin) fin.set(rg.conto, (fin.get(rg.conto) || 0) + d);
+      else if (k && k.t === 'C' && (k.g === 'ofin' || /spese bancarie|commission/i.test(k.n))) comm += d;
+      else if (k && k.t === 'C') c += d;
+      else if (k && k.t === 'R') r -= d;
+      else x += d;
+    });
+    let firma;
+    if (Math.abs(c) > 0.004 || Math.abs(r) > 0.004 || Math.abs(x) > 0.004) firma = 'C' + r2(c) + '|R' + r2(r) + '|X' + r2(x);
+    else if (Math.abs(comm) > 0.004) return null; // solo commissioni bancarie: canoni, bolli…
+    else if (fin.size) firma = 'G' + Array.from(fin.entries()).filter(([, v]) => Math.abs(v) > 0.004).map(([k, v]) => k + '=' + r2(v)).sort().join('|');
+    else return null;
+    // descrizioni: righe e descrizione di cassa, senza le frasi fisse del programma sul movimento di cassa o banca e
+    // sulle commissioni («Versamento in banca», «Pagamento per cassa», «Spese transazione…»)
+    const testi = op.righe.map((rg) => clean(rg.desc)).filter((t) => !/^(Versamento in|Pagamento per|Spese transazione)/i.test(t)).concat([clean(op.descCassa)]).filter(Boolean);
+    const mesi = new Set();
+    const nomi = [];
+    const assoc = new Set(); // soci con la quota associativa (una per esercizio)
+    const soci = new Map(); // soci delle righe delle quote, ciascuno con le sue parole («Rossi M.» → ROSSI, M)
+    const socio = (n) => { const w = paroleDoppio(n).filter((x) => !/^\d+$/.test(x) && !PAROLE_GENERICHE.has(x)); if (w.length) soci.set(w.join(' '), w); };
+    testi.forEach((t) => {
+      const qa = RX_ASSOC.exec(t);
+      if (qa) { assoc.add(chiaveSocio(qa[1])); socio(qa[1]); }
+      const m = RX_PART.exec(t);
+      if (m) socio(m[2]);
+      if (m) parsePeriodo(m[3]).forEach((ym) => mesi.add(Number(ym.slice(5, 7))));
+      paroleDoppio(t).forEach((w) => {
+        const im = MESI.findIndex((x) => x.toUpperCase() === w);
+        const ib = MESI_BREVI.indexOf(w);
+        if (im >= 0 || ib >= 0) { mesi.add((im >= 0 ? im : ib) + 1); return; }
+        if (/^\d+$/.test(w) || PAROLE_GENERICHE.has(w)) return;
+        if (!nomi.includes(w)) nomi.push(w);
+      });
+    });
+    mesiForzatiOp(op).forEach((f) => f.mesi.forEach((ym) => mesi.add(Number(ym.slice(5, 7)))));
+    const tot = r2(op.righe.reduce((t, rg) => t + num(rg.dare), 0));
+    const t = Date.parse(String(op.data).slice(0, 10) + 'T12:00:00Z');
+    if (!isFinite(t)) return null; // data non leggibile: niente confronto
+    return { op, firma, nomi, mesi, assoc, soci: Array.from(soci.values()), tot, t };
+  }
+  // stessa parola, o un'iniziale e una parola che comincia con quella lettera («M» e «MARIO»)
+  // i nomi di P ci sono tutti in G: le parole intere (cognomi, nomi) uguali; un'iniziale uguale o iniziale di una parola
+  // di G («M» e «MARIO»). Una parola intera non si confronta mai con un'iniziale dell'altra descrizione: «FRIGERIO» non è
+  // «F» di un altro socio. Serve almeno una parola intera in comune.
+  function nomiIn(P, G) {
+    const usate = new Set(); // parole di G già uguali a una parola di P: non valgono più per un'iniziale («Barbieri B.»)
+    let parole = 0;
+    for (const a of P) {
+      if (a.length < 2) continue;
+      if (!G.includes(a)) return false;
+      usate.add(a); parole++;
+    }
+    for (const a of P) {
+      if (a.length > 1) continue;
+      if (!G.some((b) => b === a || (b.length > 1 && b[0] === a && !usate.has(b)))) return false;
+    }
+    return parole > 0;
+  }
+  // stessa persona o stessa cosa: i nomi di una descrizione tutti nell'altra («Rossi M.» e «Rossi Mario», «Rossi»
+  // e «Rossi M.»); «Rossi M.» e «Rossi L.», «Rossi M.» e «Bianchi M.» no
+  const nomiSimili = (A, B) => nomiIn(A, B) || nomiIn(B, A);
+  // quote: gli stessi soci, uno per uno («Marini C. e Marini R.» non è «Marini C. e Marini E.»)
+  function sociUguali(X, Y) {
+    if (X.length !== Y.length) return false;
+    const liberi = Y.slice();
+    return X.every((x) => { const k = liberi.findIndex((y) => nomiSimili(x, y)); if (k < 0) return false; liberi.splice(k, 1); return true; });
+  }
+  // motivo per cui due profili sembrano la stessa operazione (null se non lo sembrano)
+  function motivoDoppio(A, B) {
+    if (A.firma !== B.firma) return null;
+    const giorni = Math.round(Math.abs(A.t - B.t) / 864e5);
+    const nA = A.nomi.length, nB = B.nomi.length;
+    // quote dei soci da tutte e due le parti: si confrontano i soci; altrimenti le parole delle descrizioni
+    const testo = A.soci.length && B.soci.length ? (sociUguali(A.soci, B.soci) ? 'nomi' : null)
+      : !nA && !nB ? 'generici' : !nA || !nB ? 'uno' : nomiSimili(A.nomi, B.nomi) ? 'nomi' : null;
+    if (!testo) return null;
+    // la quota associativa dello stesso socio due volte nell'esercizio, a qualunque distanza
+    const socio = testo === 'nomi' && Array.from(A.assoc).some((k) => B.assoc.has(k));
+    if (socio) return { giorni, mesi: null, nomi: true, assoc: true, importo: A.tot };
+    let stessiMesi = null;
+    if (A.mesi.size && B.mesi.size) {
+      if (A.mesi.size !== B.mesi.size || Array.from(A.mesi).some((m) => !B.mesi.has(m))) return null;
+      stessiMesi = Array.from(A.mesi).sort((a, b) => a - b);
+    }
+    const lim = stessiMesi ? (testo === 'nomi' ? 92 : 10) : (testo === 'nomi' ? 10 : testo === 'generici' ? 3 : 0);
+    if (giorni > lim) return null;
+    return { giorni, mesi: stessiMesi ? stessiMesi.map((m) => MESI[m - 1]) : null, nomi: testo === 'nomi', importo: A.tot };
+  }
+  const nonDoppie = (a, b) => (Array.isArray(a.nonDoppio) && a.nonDoppio.includes(b.id)) || (Array.isArray(b.nonDoppio) && b.nonDoppio.includes(a.id));
+  // tutte le coppie dell'esercizio: { coppie: [{ a, b, giorni, mesi, nomi, importo }] (dalla più recente), perOp: Map(id → [{ altro, … }]) }
+  function doppioniOps(ops, s) {
+    const cm = contoMap(s);
+    const gruppi = new Map();
+    (ops || []).forEach((op) => {
+      const P = profiloDoppio(op, cm);
+      if (!P) return;
+      if (!gruppi.has(P.firma)) gruppi.set(P.firma, []);
+      gruppi.get(P.firma).push(P);
+    });
+    const coppie = [];
+    gruppi.forEach((L) => {
+      L.sort((x, y) => x.t - y.t);
+      for (let i = 0; i < L.length; i++) {
+        for (let j = i + 1; j < L.length; j++) {
+          if ((L[j].t - L[i].t) / 864e5 > 92.5 && !L[i].assoc.size) break;
+          const m = motivoDoppio(L[i], L[j]);
+          if (!m || nonDoppie(L[i].op, L[j].op)) continue;
+          const [a, b] = num(L[i].op._n) <= num(L[j].op._n) ? [L[i].op, L[j].op] : [L[j].op, L[i].op];
+          coppie.push({ a, b, ...m });
+        }
+      }
+    });
+    coppie.sort((x, y) => num(y.b._n) - num(x.b._n) || num(y.a._n) - num(x.a._n));
+    const perOp = new Map();
+    const metti = (op, altro, m) => { if (!perOp.has(op.id)) perOp.set(op.id, []); perOp.get(op.id).push({ altro, ...m }); };
+    coppie.forEach((x) => { const { a, b, ...m } = x; metti(a, b, m); metti(b, a, m); });
+    return { coppie, perOp };
+  }
+  // operazioni già registrate simili a quella che si sta per registrare (op senza id o con l'id di quella che si modifica)
+  function doppioniDi(op, ops, s) {
+    const cm = contoMap(s);
+    const P = profiloDoppio(op, cm);
+    if (!P) return [];
+    const out = [];
+    (ops || []).forEach((o) => {
+      if (!o || (op.id && o.id === op.id)) return;
+      const Q = profiloDoppio(o, cm);
+      if (!Q) return;
+      const m = motivoDoppio(P, Q);
+      if (m && !nonDoppie(op, o)) out.push({ altro: o, ...m });
+    });
+    return out.sort((x, y) => x.giorni - y.giorni || num(y.altro._n) - num(x.altro._n));
+  }
+  // «stesso importo, stessi nomi, a 3 giorni di distanza» e simili
+  function testoDoppio(m) {
+    return ['stessi importi', m.assoc ? 'quota associativa dello stesso socio' : m.nomi ? 'stessi nomi nella descrizione' : 'descrizione senza nomi da confrontare',
+      m.mesi ? 'stesso mese nella descrizione (' + m.mesi.join(', ') + ')' : '',
+      m.giorni === 0 ? 'stesso giorno' : m.giorni === 1 ? 'a un giorno di distanza' : 'a ' + m.giorni + ' giorni di distanza'].filter(Boolean).join(', ');
+  }
+
+  // ---------------------------------------------------------------- bilancio per centri di profitto
+  // Conto economico riclassificato a valore aggiunto (lo schema del prospetto «analisi bilanci»), diviso tra i centri
+  // di profitto Kung Fu Alessandria, Basket e Kung Fu Acqui Terme, mese per mese.
+  // Ogni riga di costo o ricavo del Libro Giornale si divide tra i centri così:
+  //  - operazione segnata come di competenza del basket o della Scuola di Acqui Terme (op.basket / op.acqui con
+  //    l'importo, come per le loro casse): quell'importo va al centro sulle righe di costo o di ricavo (le commissioni
+  //    solo per quanto avanza);
+  //  - quote dei soci: la parte del basket e di Acqui come nelle loro casse (corsi del socio, dati dell'app);
+  //  - spese bancarie: seguono le altre righe della stessa operazione (commissioni sugli incassi o sui pagamenti di un
+  //    centro); da sole (canone, bolli…) sono spese bancarie generali;
+  //  - il resto va a Kung Fu Alessandria, tranne le spese generali (cancelleria, telefono e posta, sede e utenze, gestione,
+  //    varie, affiliazioni, imposte) e gli interessi attivi, che restano generali.
+  // Nei «di cui» le spese generali si ripartiscono in proporzione ai costi diretti e ai consumi di ciascun centro, le spese
+  // bancarie generali e gli interessi in proporzione alle spese bancarie dei centri (come nel prospetto originale).
+  const CENTRI = [
+    { k: 'ale', nome: 'Kung Fu Alessandria' },
+    { k: 'bk', nome: 'Basket', settore: 'basket' },
+    { k: 'aq', nome: 'Kung Fu Acqui Terme', settore: 'acqui', dal: '2026-09' } // la Scuola di Acqui Terme c'è dall'esercizio 2026-2027
+  ];
+  // voce del prospetto per conto; «g:» = voce generale (la parte non di un centro resta generale)
+  const VOCI_CONTO = {
+    'Quote sociali': 'qs', 'Quote partecipazione attività sport.': 'qp', 'Quote partecipazione corsi': 'qp',
+    'Spese utilizzo impianti': 'imp', 'Costi di pubblicità': 'pub', 'Materiali di consumo': 'mcons',
+    'Materiali per attività sportiva': 'msport', 'Attrezzature per palestra': 'attr',
+    'Iscrizioni e tasse gara': 'gare', 'Compensi giudici di gara': 'gare',
+    'Compensi soci allenatori': 'comp', 'Compensi collaboratori': 'comp', 'Rimborso spese viaggio': 'comp',
+    'Acquisto cancelleria': 'g:canc', 'Spese telefoniche': 'g:tel', 'Spese postali': 'g:tel',
+    'Affitto sede': 'g:sede', 'Spese manutenzione sede': 'g:sede', 'Energia elettrica, gas, acqua': 'g:sede', 'Assicurazioni': 'g:sede', 'Spese pulizia': 'g:sede',
+    'Spese di gestione': 'g:gest', 'Spese varie': 'g:varie', 'Spese per visite mediche': 'g:varie',
+    'Interessi attivi': 'g:pfin', 'Spese bancarie': 'banca'
+  };
+  // conti aggiunti al piano dei conti: la voce dal gruppo
+  const VOCI_GRUPPO = {
+    C: { tess: 'tess', sede: 'g:sede', gen: 'g:varie', corsi: 'altri', ofin: 'banca', trib: 'g:imposte', manc: 'g:varie' },
+    R: { quote: 'qs', att: 'qp', cpub: 'cpub', cpriv: 'cpriv', pfin: 'g:pfin', rpub: 'ar', manr: 'ar', serv: 'ar' }
+  };
+  const VOCI_CENTRO = ['qs', 'qp', 'ar', 'tess', 'imp', 'pub', 'mcons', 'msport', 'attr', 'gare', 'altri', 'comp', 'banca', 'cpriv', 'cpub'];
+  const VOCI_GENERALI = ['aff', 'canc', 'tel', 'sede', 'gest', 'varie', 'imposte', 'banca', 'pfin'];
+  function voceCentri(c, rg) {
+    if (!c) return null;
+    let v = VOCI_CONTO[c.n] || (VOCI_GRUPPO[c.t] || {})[c.g] || null;
+    if (!v) v = c.t === 'R' ? 'ar' : c.t === 'C' ? 'g:varie' : null;
+    if (v === 'tess' && /affilia/i.test(clean(rg.desc || ''))) v = 'g:aff';
+    return v;
+  }
+  const centriVuoti = () => {
+    const c = {};
+    CENTRI.forEach((x) => { c[x.k] = {}; VOCI_CENTRO.forEach((v) => { c[x.k][v] = 0; }); });
+    const g = {};
+    VOCI_GENERALI.forEach((v) => { g[v] = 0; });
+    return { c, g };
+  };
+  // allenatori e centri: i compensi degli allenatori vanno al centro dell'allenatore, riconosciuto dal nome nella
+  // descrizione (cognome e iniziale del nome, per esempio «Rossi M.»: con lo stesso cognome per due allenatori serve l'iniziale)
+  const tokNome = (t) => clean(String(t || '')).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’`]/g, '').replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  // Ogni riga dell'elenco: { nome, dal (esercizio da cui vale, '' = sempre), quote: { ale: 60, aq: 40 } } (percentuali per centro).
+  // Per un esercizio vale, per ogni allenatore, la riga con il «dal» più recente non successivo all'esercizio.
+  // Le righe di prima ({ nome, centro }) valgono come 100% a quel centro, da sempre.
+  function quoteAllenatore(a) {
+    const src = a && (a.quote || (a.centro ? { [a.centro]: 100 } : null));
+    if (!src) return null;
+    const q = {};
+    let tot = 0;
+    CENTRI.forEach((c) => { const v = Number(src[c.k]); if (v > 0) { q[c.k] = v; tot += v; } });
+    if (!(tot > 0)) return null;
+    Object.keys(q).forEach((k) => { q[k] /= tot; });
+    return q;
+  }
+  function allenatoriCentri(lista, es) {
+    const per = new Map();
+    (lista || []).forEach((a) => {
+      const t = tokNome(a && a.nome);
+      const q = quoteAllenatore(a);
+      if (!t.length || !q) return;
+      const dal = (a && a.dal) || '';
+      if (es && dal && dal > es) return;
+      const k = t.join(' ');
+      const prima = per.get(k);
+      if (!prima || dal >= prima.dal) per.set(k, { a, t, q, dal });
+    });
+    return Array.from(per.values()).map(({ a, t, q, dal }) => {
+      // l'ultima parte è l'iniziale (una lettera) o il nome, se ci sono almeno due parti
+      const nome = t.length > 1 ? t[t.length - 1] : '';
+      const centro = Object.keys(q).sort((x, y) => q[y] - q[x])[0];
+      return { nome: clean(a.nome), dal, quote: q, centro, cognome: nome ? t.slice(0, -1) : t, iniziale: nome };
+    });
+  }
+  // centro nominato nella descrizione (per gli allenatori di più centri)
+  const RX_CENTRO = { ale: /alessandria/i, bk: /basket|pallacanestro/i, aq: /acqui/i };
+  // allenatore citato in un testo: { a } se uno solo, { piu: [...] } se più di uno, null se nessuno
+  function allenatoreIn(testo, M) {
+    const t = tokNome(testo);
+    const trovati = (M || []).filter((m) => {
+      for (let i = 0; i + m.cognome.length <= t.length; i++) {
+        if (!m.cognome.every((x, k) => t[i + k] === x)) continue;
+        if (!m.iniziale) return true;
+        const vicini = [t[i - 1], t[i + m.cognome.length]].filter(Boolean);
+        const ok = (x) => (m.iniziale.length === 1 ? x[0] === m.iniziale : x === m.iniziale || (x.length === 1 && x === m.iniziale[0]));
+        if (vicini.some(ok)) return true;
+      }
+      return false;
+    });
+    const diversi = Array.from(new Set(trovati.map((m) => m.nome)));
+    return !diversi.length ? null : diversi.length === 1 ? { a: trovati[0] } : { piu: diversi };
+  }
+  // ripartizione di un'operazione: per ogni riga di costo o ricavo { i, voce, v, parti: { ale, bk, aq } } e, per le
+  // spese bancarie, generale: true quando restano generali
+  function centriOp(op, s, cm, opz) {
+    const eco = [];
+    (op.righe || []).forEach((rg, i) => {
+      const c = cm.get(rg.conto);
+      if (!c || (c.t !== 'C' && c.t !== 'R')) return;
+      const v = r2(c.t === 'R' ? num(rg.avere) - num(rg.dare) : num(rg.dare) - num(rg.avere));
+      if (!v) return;
+      eco.push({ i, rg, t: c.t, voce: voceCentri(c, rg), v, parti: { ale: v, bk: 0, aq: 0 } });
+    });
+    if (!eco.length) return eco;
+    const ricavi = eco.filter((x) => x.t === 'R');
+    const somma = (arr) => arr.reduce((t, x) => t + x.v, 0);
+    const segnata = {};
+    CENTRI.filter((x) => x.settore).forEach((x) => {
+      const flag = op[x.settore];
+      if (flag && flag.escludi) return;
+      if (flag && isNum(flag.importo)) {
+        // parte indicata a mano: prima alle righe principali (il costo o il ricavo, in proporzione tra loro), poi, se
+        // avanza, alle commissioni; così il costo imputato (per esempio il compenso di un allenatore) è proprio quell'importo,
+        // come nella cassa del settore, e le commissioni non imputate restano al resto dell'operazione
+        const principali = ricavi.length ? ricavi : eco.filter((y) => y.voce !== 'banca');
+        const altre = eco.filter((y) => !principali.includes(y));
+        let daDare = Math.abs(Number(flag.importo));
+        [principali.length ? principali : eco, principali.length ? altre : []].forEach((gruppo) => {
+          const tot = somma(gruppo);
+          if (!(tot > 0) || !(daDare > 0)) return;
+          const parte = Math.min(daDare, tot);
+          gruppo.forEach((y) => { y.parti[x.k] = y.v * parte / tot; });
+          daDare -= parte;
+        });
+        segnata[x.k] = true;
+        return;
+      }
+      if (!ricavi.length) return;
+      const Q = quoteSettoreRighe(op, s, opz, x.settore);
+      ricavi.forEach((y) => { if (Q.parti.has(y.i)) y.parti[x.k] = Q.parti.get(y.i); });
+    });
+    // compensi degli allenatori (allenatore citato nella riga o, se non c'è, nelle altre righe dell'operazione).
+    // Il programma usa un centro per allenatore (la parte di Acqui è quella imputata nell'operazione); i passi 2 e 3
+    // servono solo agli elenchi con più centri per allenatore:
+    //  1. la parte segnata a mano per il basket o per Acqui resta a quel centro; il resto va ai centri dell'allenatore;
+    //  2. se l'allenatore ha più centri e la descrizione ne nomina uno solo (Alessandria, basket, Acqui), tutto a quello;
+    //  3. altrimenti si divide con le percentuali dell'allenatore per l'esercizio.
+    const comp = eco.filter((y) => y.voce === 'comp');
+    const M = opz && opz.allenatoriM;
+    if (comp.length && M && M.length) {
+      const segnati = CENTRI.filter((x) => x.settore && op[x.settore] && (op[x.settore].escludi || isNum(op[x.settore].importo))).map((x) => x.k);
+      const altri = (op.righe || []).map((rg) => rg.desc).concat([op.descCassa]).filter(Boolean).join(' · ');
+      comp.forEach((y) => {
+        const m = allenatoreIn(y.rg.desc, M) || allenatoreIn(altri, M);
+        y.allenatore = { ...(m || { nessuno: true }), manuale: segnati.length > 0 };
+        if (!m || !m.a) return;
+        let q = { ...m.a.quote };
+        segnati.forEach((k) => { delete q[k]; });
+        if (!Object.keys(q).length) return;
+        if (!segnati.length && Object.keys(q).length > 1) {
+          const testo = clean((y.rg.desc || '') + ' · ' + altri);
+          const nominati = Object.keys(q).filter((k) => RX_CENTRO[k].test(testo));
+          if (nominati.length === 1) q = { [nominati[0]]: 1 };
+        }
+        const tq = Object.values(q).reduce((a, b) => a + b, 0);
+        const resto = y.v - segnati.reduce((a, k) => a + (y.parti[k] || 0), 0);
+        CENTRI.filter((x) => x.settore && !segnati.includes(x.k)).forEach((x) => { y.parti[x.k] = resto * (q[x.k] || 0) / tq; });
+      });
+    }
+    // spese bancarie non segnate: seguono le altre righe dell'operazione (prima i ricavi, poi i costi dei centri)
+    const base = ricavi.length ? ricavi : eco.filter((y) => y.voce !== 'banca' && !String(y.voce).startsWith('g:'));
+    const tb = somma(base);
+    eco.filter((y) => y.voce === 'banca').forEach((y) => {
+      CENTRI.filter((x) => x.settore && !segnata[x.k]).forEach((x) => {
+        y.parti[x.k] = Math.abs(tb) > 0.004 ? y.v * base.reduce((t, z) => t + z.parti[x.k], 0) / tb : 0;
+      });
+      if (!(Math.abs(tb) > 0.004)) y.generale = true;
+    });
+    eco.forEach((y) => {
+      const settori = y.parti.bk + y.parti.aq;
+      // mai più del valore della riga
+      if (Math.abs(settori) > Math.abs(y.v) + 0.004 && settori) { const f = y.v / settori; y.parti.bk *= f; y.parti.aq *= f; }
+      y.parti.ale = y.v - y.parti.bk - y.parti.aq;
+    });
+    return eco;
+  }
+  // valori mese per mese di un esercizio: { es, mesi: ['2026-09'…], dati: [{ c: { ale: {qs…}, bk, aq }, g: {…} } per mese], info }
+  // una riga (con le parti dei centri) in un mese, per la quota w
+  function metti(P, y, w) {
+    CENTRI.forEach((x) => {
+      const a = y.parti[x.k] * w;
+      if (!a) return;
+      if (y.voce === 'banca') {
+        if (x.k === 'ale' && y.generale) P.g.banca += a; else P.c[x.k].banca += a;
+        return;
+      }
+      if (String(y.voce).startsWith('g:')) {
+        const g = y.voce.slice(2);
+        // la parte di un centro diverso da Alessandria va tra le sue spese (le affiliazioni nel tesseramento)
+        if (x.k === 'ale' || g === 'pfin') P.g[g] += a;
+        else P.c[x.k][g === 'aff' ? 'tess' : 'altri'] += a;
+        return;
+      }
+      P.c[x.k][y.voce] += a;
+    });
+  }
+  function datiCentri(s, ops, opz0) {
+    // l'elenco degli allenatori vale con le righe dell'esercizio
+    const opz = { ...(opz0 || {}), allenatoriM: opz0 && opz0.allenatori ? allenatoriCentri(opz0.allenatori, s.es) : null };
+    const mesi = mesiEsercizio(s);
+    const dati = mesi.map(() => centriVuoti());
+    const cm = contoMap(s);
+    let segnate = 0, conQuote = 0;
+    const compensi = [];
+    (ops || []).forEach((op) => {
+      if (!op || !op.data) return;
+      let i = mesi.indexOf(op.data.slice(0, 7));
+      if (i < 0) i = op.data < s.inizio ? 0 : mesi.length - 1;
+      if (i < 0) return;
+      if ((op.basket && (op.basket.escludi || isNum(op.basket.importo))) || (op.acqui && (op.acqui.escludi || isNum(op.acqui.importo)))) segnate++;
+      centriOp(op, s, cm, opz).forEach((y) => {
+        // mese: quello della data dell'operazione (incasso o pagamento)
+        metti(dati[i], y, 1);
+        if (y.voce === 'comp') compensi.push({ op: op.id, data: op.data, desc: clean(y.rg.desc || op.descCassa || ''), v: y.v, allenatore: y.allenatore && y.allenatore.a ? y.allenatore.a.nome : null, piu: y.allenatore && y.allenatore.piu ? y.allenatore.piu : null, manuale: !!(y.allenatore && y.allenatore.manuale), parti: { ale: r2(y.parti.ale), bk: r2(y.parti.bk), aq: r2(y.parti.aq) } });
+        CENTRI.forEach((x) => { if (x.k !== 'ale' && y.parti[x.k] && (y.voce === 'qs' || y.voce === 'qp')) conQuote++; });
+      });
+    });
+    dati.forEach((P) => { Object.values(P.c).forEach((o) => Object.keys(o).forEach((k) => { o[k] = r2(o[k]); })); Object.keys(P.g).forEach((k) => { P.g[k] = r2(P.g[k]); }); });
+    // centri che nell'esercizio c'erano: importi, operazioni segnate o corsi dei soci; senza i corsi dei soci,
+    // anche i centri che c'erano già in quell'anno (il basket sempre, Kung Fu Acqui Terme dal 2026-2027)
+    const conCorsi = !!(s.registro && s.registro.corsiSoci && (s.registro.corsiSoci.soci || []).length);
+    const corsi = new Set();
+    ((s.registro && s.registro.corsiSoci && s.registro.corsiSoci.soci) || []).forEach((y) => (y.c || []).forEach((c) => corsi.add(c)));
+    const presenti = {};
+    CENTRI.forEach((x) => {
+      if (!x.settore) { presenti[x.k] = true; return; }
+      const T = SETTORI[x.settore];
+      presenti[x.k] = (!conCorsi && !(opz && opz.mesi) && (!x.dal || s.inizio.slice(0, 7) >= x.dal)) || Array.from(corsi).some(T.is) ||
+        (ops || []).some((op) => op && op[x.settore] && isNum(op[x.settore].importo) && Number(op[x.settore].importo) !== 0) ||
+        dati.some((P) => VOCI_CENTRO.some((v) => Math.abs(P.c[x.k][v]) > 0.004));
+    });
+    return { es: s.es, mesi, dati, info: { conApp: !!(opz && opz.mesi), conCorsi: !!(s.registro && s.registro.corsiSoci && (s.registro.corsiSoci.soci || []).length), segnate, conQuote, presenti, compensi } };
+  }
+  // somma di più mesi (per il progressivo)
+  function sommaCentri(lista) {
+    const out = centriVuoti();
+    (lista || []).forEach((P) => {
+      CENTRI.forEach((x) => VOCI_CENTRO.forEach((v) => { out.c[x.k][v] += P.c[x.k][v]; }));
+      VOCI_GENERALI.forEach((v) => { out.g[v] += P.g[v]; });
+    });
+    CENTRI.forEach((x) => VOCI_CENTRO.forEach((v) => { out.c[x.k][v] = r2(out.c[x.k][v]); }));
+    VOCI_GENERALI.forEach((v) => { out.g[v] = r2(out.g[v]); });
+    return out;
+  }
+  // righe del prospetto: { id, label, tipo: 'sez' | 'voce' | 'sub' | 'tot' | 'dicui', centro }
+  const RIGHE_CENTRI = (() => {
+    const R = [];
+    const sez = (label) => R.push({ id: 'sez-' + R.length, label, tipo: 'sez' });
+    const perC = (fn) => CENTRI.forEach(fn);
+    sez('RICAVI');
+    perC((c) => {
+      R.push({ id: 'qs.' + c.k, label: 'Quote sociali ' + c.nome, tipo: 'voce', centro: c.k });
+      R.push({ id: 'qp.' + c.k, label: 'Quote partecipazione ' + c.nome, tipo: 'voce', centro: c.k });
+      R.push({ id: 'ar.' + c.k, label: 'Altri ricavi ' + c.nome, tipo: 'voce', centro: c.k });
+      R.push({ id: 'fatt.' + c.k, label: 'Fatturato ' + c.nome, tipo: 'sub', centro: c.k });
+    });
+    R.push({ id: 'fatt', label: 'Fatturato netto', tipo: 'tot' });
+    sez('COSTI DIRETTI');
+    perC((c) => {
+      R.push({ id: 'tess.' + c.k, label: 'Tesseramento soci ' + c.nome, tipo: 'voce', centro: c.k });
+      R.push({ id: 'imp.' + c.k, label: 'Spese utilizzo impianti ' + c.nome, tipo: 'voce', centro: c.k });
+      R.push({ id: 'cd.' + c.k, label: 'Costi diretti ' + c.nome, tipo: 'sub', centro: c.k });
+    });
+    sez('CONSUMI E SERVIZI ESTERNI');
+    perC((c) => {
+      [['pub', 'Costi pubblicità'], ['mcons', 'Materiali di consumo'], ['msport', 'Materiali per attività sportiva'], ['attr', 'Attrezzature per palestra'],
+        ['gare', 'Gare (iscrizioni, tasse e giudici)'], ['altri', 'Cancelleria e altre spese']].forEach(([v, l]) => R.push({ id: v + '.' + c.k, label: l + ' ' + c.nome, tipo: 'voce', centro: c.k }));
+      R.push({ id: 'cs.' + c.k, label: 'Consumi e servizi esterni ' + c.nome, tipo: 'sub', centro: c.k });
+    });
+    [['aff', 'Affiliazioni (enti di promozione sportiva e federazioni)'], ['canc', 'Acquisto cancelleria'], ['tel', 'Spese telefoniche e postali'], ['sede', 'Sede, utenze, pulizia e assicurazioni'],
+      ['gest', 'Spese di gestione'], ['varie', 'Spese varie'], ['imposte', 'Imposte e tasse']].forEach(([v, l]) => R.push({ id: 'g.' + v, label: l, tipo: 'voce' }));
+    R.push({ id: 'csg', label: 'Consumi e servizi esterni generali', tipo: 'sub' });
+    R.push({ id: 'tcs', label: 'TOTALE CONSUMI E SERVIZI ESTERNI', tipo: 'tot' });
+    R.push({ id: 'va', label: 'VALORE AGGIUNTO', tipo: 'tot' });
+    perC((c) => R.push({ id: 'va.' + c.k, label: 'di cui ' + c.nome, tipo: 'dicui', centro: c.k }));
+    sez('COMPENSI');
+    perC((c) => R.push({ id: 'comp.' + c.k, label: 'Compensi allenatori e collaboratori ' + c.nome, tipo: 'voce', centro: c.k }));
+    R.push({ id: 'mol', label: 'MARGINE OPERATIVO LORDO (EBITDA)', tipo: 'tot' }); // senza ammortamenti nel piano dei conti
+    perC((c) => R.push({ id: 'mol.' + c.k, label: 'di cui ' + c.nome, tipo: 'dicui', centro: c.k }));
+    sez('GESTIONE FINANZIARIA');
+    R.push({ id: 'g.pfin', label: 'Proventi finanziari (interessi attivi)', tipo: 'voce' });
+    perC((c) => R.push({ id: 'banca.' + c.k, label: 'Spese bancarie incassi/pagamenti ' + c.nome, tipo: 'voce', centro: c.k }));
+    R.push({ id: 'g.banca', label: 'Spese bancarie generali', tipo: 'voce' });
+    R.push({ id: 'sgf', label: 'SALDO GESTIONE FINANZIARIA', tipo: 'sub' });
+    sez('GESTIONE STRAORDINARIA');
+    R.push({ id: 'cpriv', label: 'Contributi privati', tipo: 'voce' });
+    R.push({ id: 'cpub', label: 'Contributi pubblici', tipo: 'voce' });
+    R.push({ id: 'sgs', label: 'SALDO GESTIONE STRAORDINARIA', tipo: 'sub' });
+    R.push({ id: 'rn', label: 'REDDITO NETTO', tipo: 'tot' });
+    perC((c) => R.push({ id: 'rn.' + c.k, label: 'di cui ' + c.nome, tipo: 'dicui', centro: c.k }));
+    // righe di costo: lo scostamento in aumento è sfavorevole (in rosso), quello in calo favorevole
+    const COSTI = new Set(['tess', 'imp', 'pub', 'mcons', 'msport', 'attr', 'gare', 'altri', 'cd', 'cs', 'comp', 'banca', 'csg', 'tcs']);
+    R.forEach((r) => { const k = r.id.split('.')[0]; if (r.tipo !== 'sez' && (COSTI.has(k) || (k === 'g' && r.id !== 'g.pfin'))) r.costo = true; });
+    return R;
+  })();
+  // quote di ripartizione: in proporzione a base (solo valori positivi); senza base, al fatturato; senza fatturato, tutto ad Alessandria
+  function quoteRiparto(base, fatt) {
+    const pos = (o) => { const t = CENTRI.reduce((x, c) => x + Math.max(0, o[c.k]), 0); return t > 0.004 ? Object.fromEntries(CENTRI.map((c) => [c.k, Math.max(0, o[c.k]) / t])) : null; };
+    return pos(base) || pos(fatt) || Object.fromEntries(CENTRI.map((c) => [c.k, c.k === 'ale' ? 1 : 0]));
+  }
+  // valori di tutte le righe del prospetto per un periodo (un mese o la somma di più mesi)
+  function valoriCentri(P) {
+    const V = {};
+    const c = P.c, g = P.g;
+    const fatt = {}, cd = {}, cs = {};
+    CENTRI.forEach((x) => {
+      const o = c[x.k];
+      VOCI_CENTRO.forEach((v) => { V[v + '.' + x.k] = o[v]; });
+      fatt[x.k] = V['fatt.' + x.k] = r2(o.qs + o.qp + o.ar);
+      cd[x.k] = V['cd.' + x.k] = r2(o.tess + o.imp);
+      cs[x.k] = V['cs.' + x.k] = r2(o.pub + o.mcons + o.msport + o.attr + o.gare + o.altri);
+    });
+    VOCI_GENERALI.forEach((v) => { V['g.' + v] = g[v]; });
+    const somma = (o) => r2(CENTRI.reduce((t, x) => t + o[x.k], 0));
+    V.fatt = somma(fatt);
+    V.csg = r2(g.aff + g.canc + g.tel + g.sede + g.gest + g.varie + g.imposte);
+    V.tcs = r2(somma(cd) + somma(cs) + V.csg);
+    V.va = r2(V.fatt - V.tcs);
+    const k = quoteRiparto(Object.fromEntries(CENTRI.map((x) => [x.k, cd[x.k] + cs[x.k]])), fatt);
+    CENTRI.forEach((x) => { V['va.' + x.k] = r2(fatt[x.k] - cd[x.k] - cs[x.k] - V.csg * k[x.k]); });
+    const comp = Object.fromEntries(CENTRI.map((x) => [x.k, c[x.k].comp]));
+    V.mol = r2(V.va - somma(comp));
+    CENTRI.forEach((x) => { V['mol.' + x.k] = r2(V['va.' + x.k] - comp[x.k]); });
+    const banca = Object.fromEntries(CENTRI.map((x) => [x.k, c[x.k].banca]));
+    V.sgf = r2(g.pfin - somma(banca) - g.banca);
+    V.cpriv = r2(CENTRI.reduce((t, x) => t + c[x.k].cpriv, 0));
+    V.cpub = r2(CENTRI.reduce((t, x) => t + c[x.k].cpub, 0));
+    V.sgs = r2(V.cpriv + V.cpub);
+    V.rn = r2(V.mol + V.sgf + V.sgs);
+    const kf = quoteRiparto(banca, fatt);
+    CENTRI.forEach((x) => { V['rn.' + x.k] = r2(V['mol.' + x.k] - banca[x.k] - (g.banca - g.pfin) * kf[x.k] + c[x.k].cpriv + c[x.k].cpub); });
+    return V;
+  }
+  const scostamento = (a, b) => (a === null || b === null || b === undefined ? { d: null, p: null } : { d: r2(a - b), p: Math.abs(b) > 0.004 ? (a - b) / Math.abs(b) : null });
+  // prospetto di un mese: tipo 'progressivo' (saldi a fine mese, dall'inizio dell'esercizio) o 'mensile' (solo il mese);
+  // A esercizio in corso, B esercizio precedente (o null), i indice del mese (0 = primo mese dell'esercizio).
+  // Righe: { ...riga, cur, mp (mese precedente), d1, p1, ep (stesso mese dell'esercizio precedente), d2, p2 }
+  // oggi: indice dell'ultimo mese già iniziato; nei mesi dopo l'esercizio in corso non ha ancora valori (solo l'esercizio precedente)
+  function prospettoCentri(A, B, tipo, i, oggi) {
+    const periodo = (D, j) => (!D || j < 0 || j >= D.dati.length ? null : valoriCentri(tipo === 'mensile' ? D.dati[j] : sommaCentri(D.dati.slice(0, j + 1))));
+    const futuro = isNum(oggi) && i > oggi;
+    const cur = futuro ? null : periodo(A, i), mp = futuro ? null : periodo(A, i - 1), ep = periodo(B, i);
+    return RIGHE_CENTRI.map((r) => {
+      if (r.tipo === 'sez') return { ...r };
+      // un centro che nell'esercizio precedente non c'era: niente confronto (non zero)
+      const assente = r.centro && B && B.info && B.info.presenti && B.info.presenti[r.centro] === false;
+      const x = { ...r, cur: cur ? cur[r.id] : null, mp: mp ? mp[r.id] : null, ep: ep && !assente ? ep[r.id] : null };
+      const s1 = scostamento(x.cur, x.mp), s2 = scostamento(x.cur, x.ep);
+      x.d1 = s1.d; x.p1 = s1.p; x.d2 = s2.d; x.p2 = s2.p;
+      return x;
+    });
+  }
+  // righe di dettaglio senza importi in tutti e due gli esercizi: si possono nascondere
+  function righeCentriVuote(A, B) {
+    const vuote = new Set(RIGHE_CENTRI.filter((r) => r.tipo === 'voce').map((r) => r.id));
+    [A, B].forEach((D) => (D ? D.dati : []).forEach((P) => {
+      const V = valoriCentri(P);
+      vuote.forEach((id) => { if (Math.abs(V[id] || 0) > 0.004) vuote.delete(id); });
+    }));
+    // un centro che non c'era in nessuno dei due esercizi: via tutte le sue righe
+    const c = (D, k) => !D || !D.info || !D.info.presenti || D.info.presenti[k] !== false;
+    RIGHE_CENTRI.forEach((r) => { if (r.centro && !c(A, r.centro) && (!B || !c(B, r.centro))) vuote.add(r.id); });
+    return vuote;
+  }
+  const CRITERI_CENTRI = [
+    'Conto economico riclassificato a valore aggiunto, diviso tra i centri di profitto Kung Fu Alessandria, Basket e Kung Fu Acqui Terme, dal Libro Giornale (data dell’operazione).',
+    'Basket e Kung Fu Acqui Terme: le quote dei soci come nelle loro casse (corsi del socio e pagamenti dell’app Registro pagamenti) e le operazioni segnate come di loro competenza, per l’importo indicato: va alle righe di costo o di ricavo dell’operazione, le commissioni bancarie solo per quanto avanza.',
+    'Kung Fu Alessandria: tutto il resto, tranne le spese generali.',
+    'Spese generali: cancelleria, telefono e posta, sede e utenze, gestione, varie, affiliazioni, imposte e tasse; la parte segnata per il basket o per Acqui va tra le spese di quel centro.',
+    'Spese bancarie: seguono le altre righe della stessa operazione (commissioni su incassi e pagamenti di un centro); da sole (canone, bolli…) sono spese bancarie generali.',
+    'Compensi degli allenatori (elenco «Allenatori e centri»): 1. la parte imputata nell’operazione al basket o alla Scuola di Acqui Terme resta a quel centro; 2. il resto va al centro dell’allenatore, riconosciuto dal nome nella descrizione; 3. senza un allenatore riconosciuto, a Kung Fu Alessandria.',
+    '«Di cui»: le spese generali si ripartiscono in proporzione ai costi diretti e ai consumi di ciascun centro; le spese bancarie generali e gli interessi attivi in proporzione alle spese bancarie dei centri (senza una base, in proporzione al fatturato).',
+    'Mese: quello della data dell’operazione, cioè dell’incasso o del pagamento (come nel Libro Giornale e nel Rendiconto Economico).',
+    'Progressivo: saldi dall’inizio dell’esercizio alla fine del mese. Mensile: solo i valori del mese.',
+    'Scostamento rispetto al mese precedente dell’esercizio in corso e allo stesso mese dell’esercizio precedente; la percentuale è sul valore di confronto (in valore assoluto) e non c’è quando questo è zero.'
+  ];
+  // fino: ultimo mese da mettere (con tutti: l'ultimo dell'esercizio); oggi: ultimo mese già iniziato;
+  // opz.soloMesi: come «Tutti» nel programma, solo i mesi dell'esercizio in corso, un importo per mese (senza confronto)
+  function bilancioCentriWorkbook(ExcelJS, A, B, fino, intest, oggi, opz) {
+    const soloMesi = !!(opz && opz.soloMesi);
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Bilancio ASD';
+    wb.calcProperties = { fullCalcOnLoad: true };
+    // formato italiano (virgola per i decimali, punto per le migliaia) anche dove il programma che apre il file non è in italiano
+    const NF = '[$-410]#,##0.00;[Red][$-410]\\-#,##0.00;[$-410]"-"';
+    const PF = '[$-410]0.0%;[Red][$-410]\\-0.0%';
+    // scostamenti dei costi: rosso quando il costo aumenta
+    const NFC = '[Red][$-410]#,##0.00;[$-410]\\-#,##0.00;[$-410]"-"';
+    const PFC = '[Red][$-410]0.0%;[$-410]\\-0.0%;[$-410]0.0%';
+    const col = (k) => { let n = k + 1, t = ''; while (n > 0) { const m = (n - 1) % 26; t = String.fromCharCode(65 + m) + t; n = Math.floor((n - 1) / 26); } return t; };
+    const vuote = righeCentriVuote(A, B);
+    const righe = RIGHE_CENTRI.filter((r) => !vuote.has(r.id));
+    const ult = Math.max(0, Math.min(isNum(fino) ? fino : A.mesi.length - 1, A.mesi.length - 1));
+    const grigio = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
+    const bordo = { top: { style: 'thin', color: { argb: 'FFBFBFBF' } }, bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } }, left: { style: 'thin', color: { argb: 'FFBFBFBF' } }, right: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
+    const meseUp = (ym) => (ym ? meseNome(ym).toUpperCase() : '');
+    // i mesi vanno dal più recente, a sinistra, indietro fino al primo dell'esercizio; il progressivo è alla data di fine mese
+    const et = (tipo, ym) => (tipo === 'progressivo' ? fmtData(fineMese(ym)) : meseUp(ym));
+    [['progressivo', 'Progressivo', 'SALDI PROGRESSIVI'], ['mensile', 'Mensile', 'VALORI DEL MESE']].forEach(([tipo, nome, sotto]) => {
+      const ws = wb.addWorksheet(nome, { views: [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }], pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+      ws.getColumn(1).width = 52;
+      ws.getCell('A1').value = 'BILANCIO PER CENTRI DI PROFITTO - ' + sotto;
+      ws.getCell('A1').font = { bold: true, size: 13 };
+      ws.getCell('A2').value = (intest ? intest + ' - ' : '') + 'Esercizio ' + A.es + (soloMesi ? '' : B ? ', confronto con l’esercizio ' + B.es : ' (esercizio precedente non disponibile)');
+      if (soloMesi) {
+        // una colonna per mese, dal più recente a sinistra
+        for (let i = 0; i <= ult; i++) {
+          const c = 2 + (ult - i);
+          ws.getColumn(c).width = 13.5;
+          const h = ws.getCell(col(c - 1) + '4');
+          h.value = et(tipo, A.mesi[i]);
+          h.font = { bold: true }; h.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; h.fill = grigio; h.border = bordo;
+        }
+        ws.getRow(4).height = 30;
+      }
+      // sette colonne per mese, con il confronto (senza «soloMesi»)
+      const ultBlocchi = soloMesi ? -1 : ult;
+      for (let i = 0; i <= ultBlocchi; i++) {
+        const c0 = 1 + 7 * (ult - i);
+        for (let k = 0; k < 7; k++) ws.getColumn(c0 + 1 + k).width = k === 3 || k === 6 ? 8.5 : 12.5;
+        const etMp = i > 0 ? et(tipo, A.mesi[i - 1]) : 'MESE PRECEDENTE';
+        const etEp = B && B.mesi[i] ? et(tipo, B.mesi[i]) : 'ESERCIZIO PRECEDENTE';
+        ws.mergeCells(col(c0) + '4:' + col(c0 + 6) + '4');
+        const h = ws.getCell(col(c0) + '4');
+        h.value = et(tipo, A.mesi[i]);
+        h.font = { bold: true }; h.alignment = { horizontal: 'center' }; h.fill = grigio; h.border = bordo;
+        [A.es, etMp, 'SCOST. €', 'SCOST. %', B ? etEp + ' (' + B.es + ')' : etEp, 'SCOST. €', 'SCOST. %'].forEach((t, k) => {
+          const x = ws.getCell(col(c0 + k) + '5');
+          x.value = k === 0 ? 'ESERCIZIO ' + A.es : t;
+          x.font = { bold: true, size: 8 }; x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; x.fill = grigio; x.border = bordo;
+        });
+      }
+      ws.getRow(5).height = 30;
+      ws.getCell('A4').value = 'VOCE'; ws.getCell('A4').font = { bold: true };
+      const prospetti = [];
+      for (let i = 0; i <= ult; i++) prospetti.push(prospettoCentri(A, B, tipo, i, oggi));
+      righe.forEach((r, n) => {
+        const rr = 6 + n;
+        const a = ws.getCell('A' + rr);
+        a.value = r.label;
+        const bold = r.tipo === 'sub' || r.tipo === 'tot' || r.tipo === 'sez';
+        a.font = { bold, italic: r.tipo === 'dicui', size: r.tipo === 'sez' ? 9 : 10, color: r.tipo === 'sez' ? { argb: 'FF595959' } : undefined };
+        if (r.tipo === 'dicui') a.alignment = { indent: 2 };
+        if (r.tipo === 'sez') return;
+        if (soloMesi) {
+          for (let i = 0; i <= ult; i++) {
+            const x = prospetti[i].find((y) => y.id === r.id);
+            const cell = ws.getCell(col(1 + (ult - i)) + rr);
+            cell.value = x.cur; cell.numFmt = NF;
+            if (bold) cell.font = { bold: true };
+            if (r.tipo === 'dicui') cell.font = { italic: true };
+            if (r.tipo === 'tot') cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+          }
+          return;
+        }
+        for (let i = 0; i <= ult; i++) {
+          const x = prospetti[i].find((y) => y.id === r.id);
+          const c0 = 1 + 7 * (ult - i);
+          const C = (k) => col(c0 + k) + rr;
+          const metti = (k, v, f) => { const cell = ws.getCell(C(k)); cell.value = v; cell.numFmt = f; if (bold) cell.font = { bold: true }; if (r.tipo === 'tot') cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } }; };
+          metti(0, x.cur, NF);
+          metti(1, x.mp, NF);
+          const nd = r.costo ? NFC : NF, pd = r.costo ? PFC : PF;
+          metti(2, x.mp === null ? null : { formula: C(0) + '-' + C(1), result: x.d1 }, nd);
+          metti(3, x.mp === null ? null : { formula: 'IF(' + C(1) + '=0,"",(' + C(0) + '-' + C(1) + ')/ABS(' + C(1) + '))', result: x.p1 === null ? '' : x.p1 }, pd);
+          if (r.centro && B && B.info && B.info.presenti && B.info.presenti[r.centro] === false) { metti(4, '—', NF); ws.getCell(C(4)).alignment = { horizontal: 'right' }; } else metti(4, x.ep, NF);
+          metti(5, x.ep === null || x.cur === null ? null : { formula: C(0) + '-' + C(4), result: x.d2 }, nd);
+          metti(6, x.ep === null || x.cur === null ? null : { formula: 'IF(' + C(4) + '=0,"",(' + C(0) + '-' + C(4) + ')/ABS(' + C(4) + '))', result: x.p2 === null ? '' : x.p2 }, pd);
+        }
+      });
+    });
+    const wc = wb.addWorksheet('Criteri', { views: [{ showGridLines: false }] });
+    wc.getColumn(1).width = 120;
+    wc.getCell('A1').value = 'CRITERI DEL BILANCIO PER CENTRI DI PROFITTO'; wc.getCell('A1').font = { bold: true };
+    CRITERI_CENTRI.forEach((t, k) => { const c = wc.getCell('A' + (3 + k)); c.value = t; c.alignment = { wrapText: true, vertical: 'top' }; });
+    const info = (D, n) => { if (!D) return; const c = wc.getCell('A' + n); c.value = 'Esercizio ' + D.es + ': ' + fonteCentri(D); c.alignment = { wrapText: true }; };
+    info(A, 4 + CRITERI_CENTRI.length); info(B, 5 + CRITERI_CENTRI.length);
+    return wb;
+  }
+  // da dove vengono le quote del basket e di Acqui in un esercizio (per le note)
+  // settori (basket, Acqui Terme) che c'erano nell'esercizio, per i testi: «del basket e di Acqui Terme» o «del basket»
+  function settoriCentri(D) {
+    const p = (D && D.info && D.info.presenti) || {};
+    const s = [];
+    if (p.bk !== false) s.push('basket');
+    if (p.aq !== false) s.push('Acqui Terme');
+    return s;
+  }
+  function fonteCentri(D) {
+    const i = D.info || {};
+    const s = settoriCentri(D);
+    const di = s.length ? 'del ' + s[0] + (s[1] ? ' e di ' + s[1] : '') : '';
+    const q = !s.length ? 'né basket né Acqui Terme: tutto a Kung Fu Alessandria'
+      : i.conApp ? 'quote ' + di + ' con i pagamenti dell’app Registro pagamenti' : i.conCorsi ? 'quote ' + di + ' con i corsi dei soci' : 'senza i dati dell’app né i corsi dei soci: le quote vanno tutte a Kung Fu Alessandria, tranne le operazioni segnate';
+    const assenti = CENTRI.filter((x) => x.settore && i.presenti && i.presenti[x.k] === false).map((x) => x.nome);
+    return q + (assenti.length ? '; ' + assenti.join(' e ') + (assenti.length === 1 ? ' non c’era' : ' non c’erano') : '') + '; ' +
+      (i.segnate ? i.segnate + (i.segnate === 1 ? ' operazione segnata' : ' operazioni segnate') + ' come di competenza ' + (di || 'di un settore') + '.' : 'nessuna operazione segnata a mano.');
+  }
   // la cassa basket in Excel, con l'impaginazione del file «Registro cassa TAO BASKET»
   function cassaBasketWorkbook(ExcelJS, s, CB) {
     const T = SETTORI[CB.settore] || SETTORI.basket;
@@ -3173,6 +4267,7 @@
     };
     const fineCorso = (f) => { const fo = fogli.get(f); return fo && fo.ultimoMese ? fo.ultimoMese : mesi[mesi.length - 1]; };
     const { soci } = sortedOps ? indiceQuote(sortedOps, s) : { soci: new Map() };
+    if (o.gruppi) unisciQuote(soci, o.gruppi); // nomi dello stesso socio del libro
     const persone = new Map();
     const pers = (nomeReg) => {
       const k = normNome(nomeReg);
@@ -3262,7 +4357,7 @@
   // in PDF dal portale (o copiato dalla pagina): «184307118 UISP MARIO ROSSI (RSSMRA80A01A182X) Atleta Praticante».
   const QUAL_RAS = [[/^atlet/i, 'Atleta'], [/^dirig/i, 'Dirigente'], [/^tecnic/i, 'Tecnico'], [/^istrut/i, 'Istruttore'], [/^allenat/i, 'Allenatore'], [/^giudic|^arbitr/i, 'Giudice/arbitro'], [/^medic/i, 'Medico']];
   function leggiRAS(testo) {
-    const t = String(testo || '').replace(/[ \s]+/g, ' ');
+    const t = String(testo || '').replace(/\s+/g, ' '); // \s comprende lo spazio non divisibile
     const re = /(\d{6,12}) ([A-Z][A-Z.]{1,11}) ([^()]{2,100}?) ?\( ?([A-Za-z0-9]{16}) ?\)(?: (\S+))?/g;
     const out = [], visti = new Set();
     let m;
@@ -3359,7 +4454,7 @@
     V.righe.forEach((r) => {
       const es = ESITI_RAS[r.esito] || [r.esito, 'muted'];
       const row = ws.addRow([
-        r.x && r.x.e.n != null ? r.x.e.n : '', r.x ? r.x.nominativo : r.ras[0].nome, r.x ? (r.x.e.cf || '') : r.ras[0].cf, r.x ? r.x.corsi.join(', ') : '',
+        r.x && haNumeroLibro(r.x.e) ? (bisLibroDi(r.x.e) ? testoNumeroLibro(r.x.e) : Number(r.x.e.n)) : '', r.x ? r.x.nominativo : r.ras[0].nome, r.x ? (r.x.e.cf || '') : r.ras[0].cf, r.x ? r.x.corsi.join(', ') : '',
         r.x ? r.enti.map((e) => e.ente + (e.tess ? ' sì' : ' no')).join(' · ') : '',
         r.ras.map((y) => y.ente + ' ' + y.id + (y.qual ? ' (' + y.qual.toLowerCase() + ')' : '')).join(' · '), es[0], r.nota || ''
       ]);
@@ -4046,6 +5141,7 @@
         row.getCell(2).value = r.nomeReg || null;
         row.getCell(3).value = r.cert || null;
         if (r.scad) { row.getCell(4).value = toDate(r.scad); row.getCell(4).numFmt = DATEF; }
+        row.getCell(4).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CERT_ARGB[statoCert(r.scad, oggiISO()).fase] } };
         const metti = (c, key, grigia) => {
           const cell = row.getCell(c);
           const lista = x.celle.get(key);
@@ -4489,7 +5585,88 @@
     return { settings: ns, apertura, riepilogo: { saldi: ns.saldi, fondo: ns.fondo, avanzo } };
   }
 
+  // ---- certificato medico: verde oltre 60 giorni, giallo sopra i 30 e fino a 60, arancione da 30 giorni in giù
+  // (come i due avvisi), rosso se scaduto o mancante. Chi non ha la data di scadenza non ha consegnato il certificato.
+  const CERT_GIALLO = 60, CERT_ARANCIO = 30;
+  const CERT_FASI = ['verde', 'giallo', 'arancione', 'scaduto', 'mancante'];
+  const CERT_ARGB = { verde: 'FF5DB075', giallo: 'FFFFE14D', arancione: 'FFF7A346', scaduto: 'FFE0574A', mancante: 'FFE0574A' };
+  // giorno di calendario a Roma di un istante (le date del Foglio Google arrivano come mezzanotte italiana in UTC)
+  function dataRoma(d) {
+    try { return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) { return d.toISOString().slice(0, 10); }
+  }
+  // scadenza in «AAAA-MM-GG» da come arriva (testo, data del foglio, gg/mm/aaaa); '' se non c'è o non è una data
+  function dataCert(v) {
+    if (v === null || v === undefined || v === '' || v === false || v === true) return '';
+    let t;
+    if (v instanceof Date) t = isNaN(v) ? '' : dataRoma(v);
+    else {
+      const s = clean(String(v));
+      let m;
+      if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s))) t = s;
+      else if ((m = /^(\d{4})-(\d{2})-(\d{2})T/.exec(s))) { const d = new Date(s); t = isNaN(d) ? s.slice(0, 10) : dataRoma(d); }
+      else if ((m = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})$/.exec(s))) t = (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + pad2(m[2]) + '-' + pad2(m[1]);
+      else t = '';
+    }
+    if (!t) return '';
+    const [y, mo, g] = t.split('-').map(Number);
+    const d = new Date(Date.UTC(y, mo - 1, g));
+    if (y < 2000 || y > 2100 || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== g) return '';
+    return t;
+  }
+  const giorniCert = (da, a) => Math.round((Date.parse(a + 'T12:00:00Z') - Date.parse(da + 'T12:00:00Z')) / 864e5);
+  // I minori fino a 6 anni non compiuti non hanno l'obbligo del certificato: fase «esente» (grigio), niente avvisi,
+  // fino al giorno del sesto compleanno.
+  const CERT_ETA_MIN = 6;
+  const fineEsenzioneCert = (nascita) => (nascita ? String(Number(nascita.slice(0, 4)) + CERT_ETA_MIN) + nascita.slice(4, 10) : '');
+  // → { fase, scad, giorni } (giorni alla scadenza: 0 il giorno stesso, negativi se scaduto); con la data di nascita
+  // anche { nasc } e, per chi ha meno di 6 anni, fase «esente» e { fino } (il sesto compleanno)
+  function statoCert(scad, oggi, nascita) {
+    const o = oggi || oggiISO();
+    const d = dataCert(scad);
+    const g = d ? giorniCert(o, d) : null;
+    const nasc = dataCert(nascita);
+    if (nasc && eta(nasc, o) < CERT_ETA_MIN) return { fase: 'esente', scad: d, giorni: g, nasc, fino: fineEsenzioneCert(nasc) };
+    const st = !d ? { fase: 'mancante', scad: '', giorni: null } : { fase: g < 0 ? 'scaduto' : g <= CERT_ARANCIO ? 'arancione' : g <= CERT_GIALLO ? 'giallo' : 'verde', scad: d, giorni: g };
+    if (nasc) st.nasc = nasc;
+    return st;
+  }
+  // la scadenza tra il programma e l'app. base = valore dell'app all'ultimo allineamento (undefined: mai allineati).
+  // Cambiata da una parte sola vince quella; cambiata da tutte e due (o al primo allineamento) la scadenza più lontana.
+  // → { v, prog: il programma va aggiornato, app: l'app va aggiornata }
+  function unisciCert(prog, app, base) {
+    const p = dataCert(prog), a = dataCert(app);
+    const lontana = () => (p && a ? (p > a ? p : a) : p || a);
+    let v;
+    if (base === undefined) v = lontana();
+    else {
+      const b = dataCert(base);
+      const cp = p !== b, ca = a !== b;
+      v = !ca ? p : !cp ? a : p === a ? p : lontana();
+    }
+    return { v, prog: v !== p, app: v !== a };
+  }
+  // ---- avvisi su WhatsApp: in scadenza tra 60 e 30 giorni («s60»), entro 30 giorni («s30»), scaduto, mancante.
+  // I colori restano quelli delle fasi qui sopra; oltre i 60 giorni nessun messaggio.
+  const AVVISO_PRIMO = 60, AVVISO_SECONDO = 30;
+  const CERT_AVVISI = ['s60', 's30', 'scaduto', 'mancante'];
+  function avvisoCert(st) {
+    if (!st || st.fase === 'esente') return '';
+    if (st.fase === 'mancante' || st.fase === 'scaduto') return st.fase;
+    if (st.giorni === null || st.giorni === undefined) return '';
+    return st.giorni <= AVVISO_SECONDO ? 's30' : st.giorni <= AVVISO_PRIMO ? 's60' : '';
+  }
+  // testo del messaggio WhatsApp: {nome}, {scadenza}, {giorni}, {associazione}
+  function testoMsgCert(modello, d) {
+    const g = d && d.giorni;
+    return String(modello || '')
+      .replace(/\{nome\}/g, (d && d.nome) || '')
+      .replace(/\{scadenza\}/g, d && d.scad ? fmtData(d.scad) : '')
+      .replace(/\{giorni\}/g, g === null || g === undefined ? '' : String(Math.abs(g)))
+      .replace(/\{associazione\}/g, (d && d.associazione) || '');
+  }
+
   const Core = {
+    CERT_GIALLO, CERT_ARANCIO, CERT_FASI, dataCert, statoCert, unisciCert, testoMsgCert, CERT_AVVISI, AVVISO_PRIMO, AVVISO_SECONDO, avvisoCert, CERT_ETA_MIN, fineEsenzioneCert,
     r2, num, isNum, clean, fmt, parseImporto, fmtData, oggiISO, addMonths, fineMese, ymLabel, meseNome,
     RE, SP, TIPI, RPC_ROWS, RPC_CODES, CONTI_DEFAULT, rpcSide, rpcSection, gruppiPerTipo, gruppoLabel,
     nuoveImpostazioni, mesiEsercizio, chiaveMese, contoMap, contoFin, etichetta,
@@ -4497,10 +5674,13 @@
     rendicontoEconomico, statoPatrimoniale, rendicontoCassa, calcola, imputazioniCassa, voceCassaConto, chiaveRigaRpc, RPC_DEFINITE, RPC_RIGHE, RPC_FUORI,
     parsePeriodo, formatPeriodo, situazioneSoci, statoSocio, chiaveSocio,
     commissione, scritturaQuote, scritturaSpesa, scritturaIncasso, scritturaGiroconto, prossimaRicevuta, leggiNumeroRic, testoRic, testoRicRiga, rigaConRic, storicoVoci,
-    numeroInLettere, normalizzaTelefono, enteDefault, etichettaRicevuta, trovaAnagrafica, ricevutaDaOperazione, ricevutaSVG, importaAnagrafica, unisciAnagrafica, BASKET_LETTERE, BASKET_CORSI, BASKET_NOMI, datiDaCF, cfValido, leggiNascita, eta, idLibro, importaLibro, situazioneLibro, nomeContabile, libroWorkbook, reportSVG, registroWorkbook, situazioneSociWorkbook, anagraficaWorkbook, ricevuteWorkbook, FOGLI_BILANCIO, ENTI, enteCorso, entiDaCorsi, corsiSocio, disciplinaDaCorsi, corsiLibro, corsiAutomatici, basketDaCorsi, stessiCorsi, togliNumeriLibro, esBreve,
-    mesiForzatiOp, sociOperazione, REG_MEZZI, ultimaRicevuta, haRicevuta, serveRicevuta, ordineCronologico, firmaPagamenti, differenzeFirma, pianoModificheApp, cassaBasket, basketDaRegistro, cassaSettore, parteSettoreOp, isAcqui, SETTORI, ricaviNetti, ricaviNettiWorkbook, leggiCostiRicaviNetti, leggiRAS, confrontaRAS, rasWorkbook, ESITI_RAS, esclusiEsercizio, leggiEstratto, verificaBanca, verificaBancaWorkbook, ESITI_BANCA, dataEstratto, descBancaBreve, compattaEstratto, estrattoDaCompatto, incassiCorsi, costoCorsoMese, etichettaCorso, isBasket, parteBasketOp, cassaBasketWorkbook, leggiCassaBasket, abbinaCassaBasket, quoteDaVersare, copiaRegistro, letturaDaCopia, cruscotto, cruscottoWorkbook, contantiDaConsegnare, dataConsegna, leggiRegistro, letturaDaArchivio, confrontaRegistro, registroSalvato, registroDaSalvare, grigio, nonIncassareSalvati, nonIncassareSocio, chiavePagamento, ordiniInserimento, normNome, parseNome, punteggioNome, proponiNome, mezzoScrittura,
-    esportaWorkbook, importaWorkbook, nuovoEsercizio
+    numeroInLettere, normalizzaTelefono, enteDefault, etichettaRicevuta, trovaAnagrafica, ricevutaDaOperazione, ricevutaSVG, importaAnagrafica, unisciAnagrafica, BASKET_LETTERE, BASKET_CORSI, BASKET_NOMI, datiDaCF, cfValido, leggiNascita, eta, idLibro, importaLibro, situazioneLibro, nomeContabile, libroValori, libroWorkbook, larghezzeColonne, reportSVG, registroWorkbook, situazioneSociWorkbook, anagraficaWorkbook, ricevuteWorkbook, FOGLI_BILANCIO, ENTI, enteCorso, entiDaCorsi, corsiSocio, disciplinaDaCorsi, corsiLibro, corsiAutomatici, basketDaCorsi, stessiCorsi, togliNumeriLibro, AGGIUNTE_LIBRO, leggiNumeroLibro, haNumeroLibro, testoNumeroLibro, ordineNumeroLibro, bisLibro, esBreve,
+    mesiForzatiOp, sociOperazione, REG_MEZZI, ultimaRicevuta, haRicevuta, serveRicevuta, ordineCronologico, firmaPagamenti, differenzeFirma, pianoModificheApp, cassaBasket, basketDaRegistro, cassaSettore, parteSettoreOp, doppioniOps, doppioniDi, testoDoppio, isAcqui, SETTORI, CENTRI, RIGHE_CENTRI, CRITERI_CENTRI, centriOp, datiCentri, sommaCentri, valoriCentri, prospettoCentri, righeCentriVuote, bilancioCentriWorkbook, fonteCentri, settoriCentri, allenatoriCentri, allenatoreIn, quoteAllenatore, ricaviNetti, ricaviNettiWorkbook, leggiCostiRicaviNetti, leggiRAS, confrontaRAS, rasWorkbook, ESITI_RAS, esclusiEsercizio, leggiEstratto, verificaBanca, verificaBancaWorkbook, ESITI_BANCA, dataEstratto, descBancaBreve, compattaEstratto, estrattoDaCompatto, incassiCorsi, costoCorsoMese, etichettaCorso, isBasket, parteBasketOp, cassaBasketWorkbook, leggiCassaBasket, abbinaCassaBasket, quoteDaVersare, copiaRegistro, letturaDaCopia, cruscotto, cruscottoWorkbook, contantiDaConsegnare, dataConsegna, leggiRegistro, letturaDaArchivio, confrontaRegistro, registroSalvato, registroDaSalvare, grigio, nonIncassareSalvati, nonIncassareSocio, chiavePagamento, ordiniInserimento, normNome, parseNome, punteggioNome, proponiNome, mezzoScrittura,
+    esportaWorkbook, importaWorkbook, nuovoEsercizio,
+    nomiContabiliLibro, chiaveNomeCompleto, nomeAppCompleto, libroPerApp, collegamentiApp, nomiDaAllineare, unisciQuote, rinomineRegistro, maiuscola,
+    registrazioniNomi, rinominaSocioOp, rinominaSocioImpostazioni
   };
   root.Core = Core;
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 })(typeof window !== 'undefined' ? window : globalThis);
+
