@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSIONE_APP = 'ed76b188';
+  const VERSIONE_APP = 'd5f79670';
   const KEY = 'registro-pagamenti:v1';
   const TABELLE = ['corsi', 'soci', 'iscrizioni', 'pagamenti'];
   // «allenatore»: contanti incassati dall'allenatore e non ancora consegnati in cassa (in rosso finché non arrivano)
@@ -286,8 +286,12 @@
       const cs = corsiAttivi();
       r.corsi = { t: cs.length + (cs.length === 1 ? ' corso' : ' corsi') };
       const att = vivi('soci').filter((so) => so.attivo !== false);
-      const nc = att.filter((so) => { const f = faseCert(so.scadenzaCert).fase; return f === 'scaduto' || f === 'mancante'; }).length;
-      r.soci = nc ? { t: nc + (nc === 1 ? ' certificato scaduto o mancante' : ' certificati scaduti o mancanti'), avviso: true } : { t: att.length + (att.length === 1 ? ' socio attivo' : ' soci attivi') };
+      const avv = att.map((so) => avvisoCert(faseCert(so.scadenzaCert)));
+      const nc = avv.filter((a) => a === 'scaduto' || a === 'mancante').length, ns = avv.filter((a) => a === 's60' || a === 's30').length;
+      r.soci = nc && ns ? { t: 'certificati: ' + nc + (nc === 1 ? ' scaduto o mancante, ' : ' scaduti o mancanti, ') + ns + ' in scadenza', avviso: true } :
+        nc ? { t: nc + (nc === 1 ? ' certificato scaduto o mancante' : ' certificati scaduti o mancanti'), avviso: true } :
+          ns ? { t: ns + (ns === 1 ? ' certificato in scadenza' : ' certificati in scadenza') + ' (60 giorni)', avviso: true } :
+            { t: att.length + (att.length === 1 ? ' socio attivo' : ' soci attivi') };
       const dc = versamenti().filter((v) => v.mezzo === 'allenatore' && v.righe.some((p) => p.esercizio === S.es));
       if (dc.length) r.ultimi = { t: '€ ' + eur(r2(dc.reduce((x, v) => x + v.righe.reduce((y, p) => y + importoPag(p), 0), 0))) + ' presso gli allenatori', avviso: true };
       r.cruscotto = { t: S.cr ? 'dati del Bilancio' + (S.cr.creato ? ' del ' + new Date(S.cr.creato).toLocaleDateString('it-IT') : '') : 'arriva dal Bilancio' };
@@ -712,16 +716,24 @@
     return { fase: g < 0 ? 'scaduto' : g < CERT_ARANCIO ? 'arancione' : g <= CERT_GIALLO ? 'giallo' : 'verde', scad: d, giorni: g };
   }
   const giorniTesto = (g) => Math.abs(g) + (Math.abs(g) === 1 ? ' giorno' : ' giorni');
+  // ---- avvisi, come nel Bilancio (i colori restano quelli qui sopra): certificato in scadenza tra 60 e 30 giorni,
+  // entro 30 giorni, scaduto, mancante. Oltre i 60 giorni il certificato non è da guardare.
+  const AVVISO_PRIMO = 60, AVVISO_SECONDO = 30;
+  const avvisoCert = (st) => (st.fase === 'mancante' || st.fase === 'scaduto' ? st.fase : st.giorni <= AVVISO_SECONDO ? 's30' : st.giorni <= AVVISO_PRIMO ? 's60' : '');
+  const NOME_AVVISO = { s60: 'in scadenza tra 60 e 30 giorni', s30: 'in scadenza entro 30 giorni' };
   function titoloCert(st) {
     if (st.fase === 'mancante') return 'Certificato medico non consegnato: manca la data di scadenza';
     if (st.fase === 'scaduto') return 'Certificato scaduto il ' + fmtData(st.scad) + ' (da ' + giorniTesto(st.giorni) + ')';
-    return 'Valido fino al ' + fmtData(st.scad) + (st.giorni === 0 ? ' (scade oggi)' : ' (scade tra ' + giorniTesto(st.giorni) + ')');
+    const a = NOME_AVVISO[avvisoCert(st)];
+    return 'Valido fino al ' + fmtData(st.scad) + (st.giorni === 0 ? ' (scade oggi)' : ' (scade tra ' + giorniTesto(st.giorni) + ')') + (a ? ': ' + a : '');
   }
-  // nell'elenco dei soci: niente se è valido, altrimenti la fase con il suo colore
+  // nell'elenco dei soci: niente se mancano più di 60 giorni alla scadenza, altrimenti l'avviso con il colore della fase
   function statoCert(so) {
     const st = faseCert(so.scadenzaCert);
-    if (st.fase === 'verde') return '';
-    const t = st.fase === 'mancante' ? 'senza certificato' : st.fase === 'scaduto' ? 'certificato scaduto' : 'cert. scade ' + ggmm(st.scad) + '/' + st.scad.slice(2, 4);
+    const a = avvisoCert(st);
+    if (!a) return '';
+    const data = st.scad ? ggmm(st.scad) + '/' + st.scad.slice(2, 4) : '';
+    const t = a === 'mancante' ? 'senza certificato' : a === 'scaduto' ? 'certificato scaduto' : a === 's30' ? 'cert. scade a breve: ' + data : 'cert. scade il ' + data;
     return '<span class="pill cert-pill c-' + st.fase + '" title="' + esc(titoloCert(st)) + '">' + esc(t) + '</span>';
   }
   function viewSoci() {
@@ -729,10 +741,11 @@
     const f = S.fSoci || '';
     const conPag = new Set(vivi('pagamenti').filter((p) => p.esercizio === S.es).map((p) => p.socio));
     const lst = vivi('soci').filter((s) => toks.every((t) => norm(s.nominativo).includes(t)))
-      .filter((s) => (f === 'senza' ? !conPag.has(s.id) : f === 'nonattivi' ? s.attivo === false : f === 'attivi' ? s.attivo !== false : true))
-      .sort((a, b) => a.nominativo.localeCompare(b.nominativo, 'it'));
+      .filter((s) => (f === 'senza' ? !conPag.has(s.id) : f === 'nonattivi' ? s.attivo === false : f === 'attivi' ? s.attivo !== false : f === 'cert' ? s.attivo !== false && !!avvisoCert(faseCert(s.scadenzaCert)) : true))
+      // certificati da guardare: prima i mancanti, poi dal più scaduto al più lontano
+      .sort(f === 'cert' ? (a, b) => { const x = faseCert(a.scadenzaCert).giorni, y = faseCert(b.scadenzaCert).giorni; return (x === null ? -1e6 : x) - (y === null ? -1e6 : y) || a.nominativo.localeCompare(b.nominativo, 'it'); } : (a, b) => a.nominativo.localeCompare(b.nominativo, 'it'));
     let h = '<div class="stack"><div class="row" style="align-items:end"><label class="field" style="flex:3 1 220px"><span>Cerca</span><input class="in" id="cerca-soci" type="search" value="' + esc(S.qSoci) + '" placeholder="Nome o cognome"></label>' +
-      '<label class="field" style="flex:1 1 180px"><span>Mostra</span><select class="in" id="soci-filtro">' + [['', 'Tutti'], ['attivi', 'Attivi'], ['nonattivi', 'Non attivi'], ['senza', 'Senza pagamenti nel ' + S.es]].map(([k, l]) => '<option value="' + k + '"' + (k === f ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></label>' +
+      '<label class="field" style="flex:1 1 180px"><span>Mostra</span><select class="in" id="soci-filtro">' + [['', 'Tutti'], ['attivi', 'Attivi'], ['cert', 'Certificati da guardare'], ['nonattivi', 'Non attivi'], ['senza', 'Senza pagamenti nel ' + S.es]].map(([k, l]) => '<option value="' + k + '"' + (k === f ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></label>' +
       '<div style="flex:0 0 auto"><button class="btn primary" data-act="nuovo-socio">+ Nuovo socio</button></div></div>';
     h += '<div class="panel"><div class="lista">' + (lst.length ? lst.slice(0, 300).map((so) => {
       const isc = iscrizioniSocio(so.id);
